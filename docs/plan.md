@@ -1,0 +1,405 @@
+# knownfiles — plan
+
+Phase 1: the first end-to-end slice. `ideas.md` holds the background
+and the wider list of ideas; this document is what is agreed for the
+start, and a sketch of the rest of phase 1 that is still to be scoped.
+Nothing is built yet.
+
+## Agreed (2026-11-15)
+
+- **PostgreSQL** holds the metadata.
+- **Contents and archives are plain files on disk**, keyed by digest,
+  behind a small trait: S3 will likely replace the directory later.
+- **A Cargo workspace**: a model crate without I/O that the scanners
+  can depend on, and the server binary. Ingest is a part of the server
+  binary, not a second daemon.
+- **Vendor data only** to begin with. Fleet observations (who runs
+  what, which paths were added) stay out of the first schema.
+- **A static token per client over TLS** for the first API.
+
+## The slice
+
+WordPress only, the ecosystem a field from the start:
+
+1. The schema and its migrations.
+2. Ingest: given `(ecosystem, kind, slug, version)`, fetch the release
+   archive, stream every entry through BLAKE3, SHA-256 and MD5, store
+   the blobs and the archive, cross-check against the published
+   checksums where they exist.
+3. The manifest endpoints: one manifest, and a bundle for a list of
+   releases, misses queued and answered `pending`.
+4. A lookup by digest, JSON.
+5. Fixtures: a handful of small real archives with their checksum
+   JSON, so ingest and the endpoints run offline in `cargo test`.
+
+The visible gain: wp-scanner's `--fetch` can point at the service, and
+themes become verifiable.
+
+Not in phase 1: the allow-file export (the natural phase 2), malware
+verdicts, the web UI, diffs, signing, pre-warming, noise learning,
+platform overlays, fleet observations.
+
+## Sketch, to be scoped
+
+Everything below is proposed, not agreed.
+
+### Workspace
+
+```
+Cargo.toml              the workspace and the server package
+src/                    the server: knownfiles
+model/                  knownfiles-model
+migrations/             sqlx migrations
+sql/                    queries shared across modules
+tests/fixtures/         archives and checksum JSON
+```
+
+- **`knownfiles-model`**: `Ecosystem`, `Kind`, the release key and its
+  validation (what makes a plain slug and version), `Digests`, the
+  manifest text format (parse and write), the bundle format. No I/O,
+  no async, few dependencies: `strum`, `serde`.
+- **`knownfiles`**: subcommands `serve`, `ingest` (one release, from
+  the upstream or from a local archive), `migrate`, `token` (add,
+  list, revoke).
+
+Dependencies of the server: `tokio`, `axum`, `sqlx` (postgres),
+`reqwest` (the server may carry TLS; the scanners still may not),
+`zip`, `blake3`, `sha2`, `md-5`, `zstd`, `clap`, `serde`, `strum`,
+`tracing`.
+
+### Schema
+
+```sql
+CREATE TYPE ecosystem AS ENUM ('wordpress', 'joomla', 'drupal', 'composer', 'app');
+CREATE TYPE fetch_state AS ENUM ('pending', 'fetching', 'done', 'unpublished', 'failed');
+
+-- One row per distinct content the service has read.
+CREATE TABLE blob (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    blake3      bytea NOT NULL UNIQUE CHECK (octet_length(blake3) = 32),
+    sha256      bytea NOT NULL CHECK (octet_length(sha256) = 32),
+    md5         bytea NOT NULL CHECK (octet_length(md5) = 16),
+    size        bigint NOT NULL CHECK (size >= 0),
+    stored      boolean NOT NULL DEFAULT false,
+    first_seen  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX blob_sha256 ON blob (sha256);
+CREATE INDEX blob_md5 ON blob (md5);
+
+-- A thing that has releases: WordPress core, one plugin, one theme.
+CREATE TABLE component (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ecosystem   ecosystem NOT NULL,
+    kind        text NOT NULL,
+    slug        text NOT NULL,
+    UNIQUE (ecosystem, kind, slug)
+);
+
+-- One release as one upstream published it. A re-released tag is a new revision.
+CREATE TABLE release (
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    component_id    bigint NOT NULL REFERENCES component (id),
+    version         text NOT NULL,
+    variant         text NOT NULL DEFAULT '',
+    revision        integer NOT NULL DEFAULT 1,
+    source          text NOT NULL,
+    archive_blake3  bytea NOT NULL,
+    archive_size    bigint NOT NULL,
+    file_count      integer NOT NULL,
+    ingested_at     timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (component_id, version, variant, revision)
+);
+
+CREATE TABLE path (
+    id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    path    text NOT NULL UNIQUE
+);
+
+CREATE TABLE release_file (
+    release_id  bigint NOT NULL REFERENCES release (id) ON DELETE CASCADE,
+    path_id     bigint NOT NULL REFERENCES path (id),
+    blob_id     bigint NOT NULL REFERENCES blob (id),
+    PRIMARY KEY (release_id, path_id)
+);
+CREATE INDEX release_file_blob ON release_file (blob_id);
+
+-- What has been asked for: the queue, and the negative cache.
+CREATE TABLE fetch_job (
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ecosystem       ecosystem NOT NULL,
+    kind            text NOT NULL,
+    slug            text NOT NULL,
+    version         text NOT NULL,
+    variant         text NOT NULL DEFAULT '',
+    state           fetch_state NOT NULL DEFAULT 'pending',
+    attempts        integer NOT NULL DEFAULT 0,
+    next_try        timestamptz NOT NULL DEFAULT now(),
+    last_error      text,
+    first_asked     timestamptz NOT NULL DEFAULT now(),
+    last_asked      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (ecosystem, kind, slug, version, variant)
+);
+
+CREATE TABLE api_token (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    label       text NOT NULL UNIQUE,
+    token_hash  bytea NOT NULL UNIQUE,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    revoked_at  timestamptz
+);
+```
+
+The choices in it worth a second look:
+
+- **A blob needs its content.** All three digests are `NOT NULL`, so a
+  release known only from published checksums (no archive to be had)
+  cannot be stored. If such releases turn out to matter (closed
+  plugins whose zips are gone but whose checksum JSON remains), the
+  digests become nullable and the identity rule changes. Depends on
+  the source research below.
+- **Paths are a table of their own.** The same paths repeat across the
+  versions of a component, `release_file` is the table with tens of
+  millions of rows, and three integers per row keep it and its indexes
+  small. It also makes "where does this path occur" an index lookup.
+- **Paths are `text`.** An archive entry whose name is not UTF-8 is
+  recorded as a warning on the ingest and left out. `bytea` would hold
+  anything, at the price of every query and every manifest line.
+- **`kind` is `text`, `ecosystem` an enum type.** The kinds differ per
+  ecosystem (Joomla has eight or so); the model crate's enums validate
+  the pair, the database does not.
+- **`variant`** is the locale for a localized core build, empty
+  otherwise.
+- **The ecosystems go past the two CMSes from the start**, because the
+  existing archive does (see "The existing archive"): Drupal, Composer
+  packages (slug `vendor/package`, kind `package`) and `app` for
+  standalone applications and libraries that belong to no ecosystem
+  (a forum, a file manager, a thumbnail script).
+- **`fetch_job` is separate from `release`**, so that `release` only
+  ever holds what was really ingested, and whatever a host's faked
+  header asks for lands in the queue and its negative cache instead.
+- **`stored`** says the content is in the blob store, so contents can
+  be left out per source (premium uploads) without a second table.
+- **Trust tiers, verdicts and revocation are not here yet.** Each is
+  a column or a small table added by its own migration when its phase
+  comes.
+
+### The blob store
+
+A trait with `put(digest, reader)`, `get(digest)`, `has(digest)`. The
+directory implementation writes `blobs/ab/cd/<blake3>.zst` and
+`archives/ab/cd/<blake3>.zip` under one root, through a temporary file
+and a rename. Archives are kept as fetched, so everything is
+re-derivable.
+
+### Ingest
+
+- The archive is fetched to a temporary file, never unpacked to disk:
+  entries are read one at a time into the three hashers and the store,
+  on the blocking pool.
+- Zip and gzipped tar are both read: the existing archive is about
+  two thirds zip, one third `.tar.gz`. One entry iterator over the
+  two, so everything after it is format-blind.
+- Limits per archive: entry count, total uncompressed size, one
+  entry's size, compression ratio. Past a limit the job fails with the
+  reason.
+- The leading directory of a plugin or theme zip (`akismet/`) is
+  stripped, so paths are relative to the component, as in wp-scanner's
+  manifests; core's `wordpress/` likewise.
+- Where the upstream publishes checksums, they are compared with what
+  the archive gave. A disagreement is recorded on the job and does not
+  stop the ingest: wordpress.org lists several digests for a path when
+  a tag was re-released.
+- One transaction per release: blobs, paths, the release and its
+  files, the job's state.
+- The worker inside `serve` takes jobs with
+  `FOR UPDATE SKIP LOCKED`, a few at a time, with a delay between
+  requests to one upstream and a backoff on failure.
+
+### The existing archive
+
+The malware scanner's vendor corpus already has its release archives
+kept in one directory: 739 files, 3.0 GB (2026-11-15), as
+
+- `wp-core/wordpress-<version>.zip` (52),
+- `wp-plugins/<slug>.<version>.zip` (460, wordpress.org's own naming),
+- `wp-themes/` (empty),
+- `composer/<vendor>-<package>.<version>.tar.gz` (220),
+- `drupal/` (Drupal 7 core, drush) and `apps/` (elFinder, Moodle, SMF,
+  timthumb, Zenphoto) as `<name>-<version>.tar.gz`.
+
+`knownfiles import DIR` reads such a tree into the database and the
+store: the first real data, and the test of ingest before any fetching
+exists. What it has to decide per file:
+
+- **The key from the file name.** Unambiguous for the WordPress
+  directories. A Composer name `a-b-c.1.2.3` does not say where the
+  vendor ends; the archive's own `composer.json` does, so the name is
+  read from inside. `apps/` and `drupal/` need a small table of names
+  or flags on the command line.
+- **The source.** These were fetched from the official hosts, but
+  nothing in the file says so; they go in as `source = 'import'`, and
+  the cross-check against published checksums, where there are any,
+  is what can promote them later.
+
+### API
+
+All under `/v1`, a bearer token on every request, TLS terminated in
+front of the service (a reverse proxy) unless it turns out simpler to
+do in-process.
+
+- **`GET /v1/manifest/{ecosystem}/{kind}/{slug}/{version}`**: the
+  manifest as text. `200` with the manifest, `202` when the fetch is
+  queued or running, `404` when the upstream has no such release.
+  `?format=1` is wp-scanner's existing format (path, md5, sha256);
+  the default adds the BLAKE3 column and the size.
+- **`POST /v1/manifests`**: a body of
+  `ecosystem<TAB>kind<TAB>slug<TAB>version` lines; the answer is one
+  stream, a status line per release followed by its manifest when
+  there is one. A release the caller already has is skipped by an
+  optional fifth column, the digest of the manifest it holds.
+- **`GET /v1/digest/{hex}`**: the algorithm told by the length; the
+  blob's digests and size, and the releases and paths it occurs in,
+  capped.
+- **`GET /v1/health`**: no token.
+
+### Configuration
+
+`config.yaml` (git-ignored already): the database URL, the store's
+root, the listen address, the ingest limits and delays. Tokens live in
+the database, hashed.
+
+### Tests
+
+- Model crate: plain unit tests.
+- Server: `sqlx::test` against a local PostgreSQL when `DATABASE_URL`
+  is set, skipped otherwise; a throwaway cluster under `/dev/shm`
+  serves on a development machine. Ingest tests read the fixture
+  archives from disk and serve them from an in-process HTTP stub, so
+  nothing reaches the network.
+- Queries are runtime-checked statics and `sql/` files, not `query!`
+  macros, so the build needs no database.
+
+### Order of work
+
+- **A**: the workspace split; the model crate (keys, digests, the
+  manifest format in both versions, with wp-scanner's fixtures).
+- **B**: migrations, the blob store, `ingest` from a local archive,
+  `import` over the existing archive directory.
+- **C**: fetching from wordpress.org, the checksum cross-check, the
+  job queue and the worker.
+- **D**: `serve`: tokens, the manifest endpoints, the digest lookup.
+- **E**: wp-scanner's side: `--fetch` against the service. In that
+  repository.
+
+## Sources
+
+Checked by fetching on 2026-11-15, unless a line says otherwise. This
+replaces the unverified notes in `ideas.md`.
+
+### wordpress.org
+
+- **Archives.**
+  `https://downloads.wordpress.org/plugin/<slug>.<version>.zip`,
+  `https://downloads.wordpress.org/theme/<slug>.<version>.zip`,
+  `https://downloads.wordpress.org/release/wordpress-<version>.zip`
+  and, localized,
+  `https://downloads.wordpress.org/release/<locale>/wordpress-<version>.zip`.
+  `<slug>.zip` without a version is trunk and is never fetched. Core
+  zips have `.md5` and `.sha1` sidecars; plugin and theme zips were
+  not checked for them.
+- **Per-file checksums.** Plugins:
+  `https://downloads.wordpress.org/plugin-checksums/<slug>/<version>.json`
+  (md5 and sha256). Core:
+  `https://api.wordpress.org/core/checksums/1.0/?version=<v>&locale=<l>`
+  (md5). Themes: nothing, the URL one would guess is a 404.
+- **The locale is part of a core release.** 6.4.3 has 2,961 files as
+  `en_US` and 3,036 as `fi` (the language files), and
+  `wp-includes/version.php` differs. That is what `variant` is for.
+- **Version lists.**
+  `https://api.wordpress.org/plugins/info/1.2/?action=plugin_information&request[slug]=<slug>&request[fields][versions]=1`
+  and the same under `themes/info/1.2` with `theme_information`: a
+  map of version to zip URL. Core:
+  `https://api.wordpress.org/core/stable-check/1.0/`, every version
+  with `latest`, `outdated` or `insecure`.
+- **Closed plugins keep their files.** The info API answers
+  `{"error":"closed", ...}` with a date and a reason and no versions,
+  but the zips and the checksum JSON of two closed plugins were still
+  served, and `https://plugins.svn.wordpress.org/<slug>/tags/` still
+  lists the tags. A zip can outlive its tag. Only a slug that never
+  existed gives a 404 for the zip.
+- **Language packs.**
+  `https://api.wordpress.org/translations/{core,plugins,themes}/1.0/`
+  with `version` and, for the latter two, `slug`; the packages are at
+  `https://downloads.wordpress.org/translation/core/<version>/<locale>.zip`
+  and `.../translation/plugin/<slug>/<version>/<locale>.zip`.
+- **Rate limits.** No published policy found, no rate-limit headers,
+  `robots.txt` on the API host disallows everything. The fetcher is
+  slow and identifies itself.
+
+### Joomla
+
+- **Core archives.**
+  `https://update.joomla.org/releases/<version>/Joomla_<version>-Stable-Full_Package.zip`
+  (also on GitHub's release page and behind downloads.joomla.org).
+  `Full_Package` is the complete install; `Update_Package` and the
+  3.x patch packages are not ingested.
+- **Core versions and archive digests.**
+  `https://downloads.joomla.org/api/v1/releases/cms/` lists every
+  release; `https://downloads.joomla.org/api/v1/signatures/cms/<x-y-z>`
+  (dashes, not dots) gives md5 to sha512 per archive.
+- **No per-file checksums for core** were found anywhere. The archive
+  is the only source, which is what ingest does anyway.
+- **The core version on disk** is in `libraries/src/Version.php`
+  (3.8 and later; `MAJOR_VERSION`, `MINOR_VERSION`, `PATCH_VERSION`)
+  or `libraries/cms/version/version.php` (before; `RELEASE` and
+  `DEV_LEVEL`), and in `administrator/manifests/files/joomla.xml`.
+  A scanner's concern, noted here for whoever writes one.
+- **Extensions** come in eight types: component, module, plugin,
+  template, library, language, package, file. Joomla identifies an
+  installed one by type, element, folder (the plugin group) and
+  client (site or administrator); the XML manifest carries the type,
+  the version and the rest.
+- **No central host for third-party extensions.** The extensions
+  directory links out; the vendors host the archives. An extension's
+  manifest may name an update server, whose XML gives download URLs
+  and optionally sha256, sha384 or sha512 of the archive, usually for
+  the latest version only.
+- **Core language packs** are listed per major at
+  `https://update.joomla.org/language/translationlist_<major>.xml`,
+  with four-part versions (the core version and a pack revision) and
+  archive digests; the download URLs are irregular and are taken from
+  the XML.
+
+### What this does to the sketch
+
+- **The release key holds**, with the slug carrying what Joomla needs:
+  `com_x` for a component, `<group>/<element>` for a plugin,
+  `site/mod_x` or `administrator/mod_x` for a module and likewise for
+  a template, `pkg_x` for a package. Composer's `vendor/package` has a
+  slash as well, so a slug is not one URL path segment: the manifest
+  endpoint takes the key as query parameters instead of the path
+  shown above.
+- **A blob may keep requiring its content.** Closed plugins keep both
+  zips and checksums, so a release known from checksums alone is not
+  a case worth a nullable identity.
+- **A Joomla archive is not laid out as it installs.** A component's
+  files end up under `components/`, `administrator/components/`,
+  `media/` and `language/`, as its manifest directs, and a package
+  holds several extensions. `release_file` stores the paths as the
+  archive has them; mapping them to install paths is a step per
+  ecosystem, needed before a Joomla install can be compared, and not
+  part of phase 1. WordPress needs only the leading directory
+  stripped.
+- **Third-party Joomla extensions will mostly arrive by upload** or
+  from update servers seen in the fleet, not from a crawl. Core and
+  its language packs can be fetched like WordPress's.
+
+## Open
+
+- TLS in front of the service or in it.
+- Non-UTF-8 archive paths: left out with a warning, as proposed, or
+  kept.
+- How Joomla archive paths map to install paths (see "Sources");
+  after phase 1.
+- What the bundle answer looks like exactly; wp-scanner is its first
+  reader, so it is settled with step E in mind.

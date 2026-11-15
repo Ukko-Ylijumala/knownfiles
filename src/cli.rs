@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Mikko Tanner. All rights reserved.
+
+//! The command line: the server, and the commands that feed and tend its database.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use knownfiles_model::Ecosystem;
+
+/// The vendor data database, API and cache.
+#[derive(Debug, Parser)]
+#[command(version, about, long_about = None)]
+pub struct Cli {
+    /// The configuration file
+    #[arg(short, long, value_name = "FILE", default_value = "config.yaml", global = true)]
+    pub config: PathBuf,
+
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Cmd {
+    /// Run the API and the fetch worker
+    Serve,
+
+    /// Read one release into the database and the store, from the upstream or from FILE
+    Ingest {
+        ecosystem: Ecosystem,
+        kind: String,
+        slug: String,
+        version: String,
+
+        /// A local archive instead of the upstream's
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+
+    /// Read a directory of release archives into the database and the store
+    Import {
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+    },
+
+    /// Bring the database's schema up to date
+    Migrate,
+
+    /// The API's tokens
+    Token {
+        #[command(subcommand)]
+        cmd: TokenCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TokenCmd {
+    /// Make a token for a client and print it, once
+    Add { label: String },
+    /// The tokens' labels and dates
+    List,
+    /// Stop accepting a client's token
+    Revoke { label: String },
+}

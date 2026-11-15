@@ -1,17 +1,47 @@
-[package]
-name = "knownfiles"
+[workspace]
+members = ["model"]
+resolver = "3"
+
+# What the workspace's crates share; one version for all of them, so one tag is one release
+[workspace.package]
 version = "0.1.0"
 authors = ["Mikko Tanner <mikko.tanner@gmail.com>"]
-description = "Vendor data database, API and cache for wp-scanner, malware scan and friends"
-readme = "README.md"
 repository = "https://github.com/Ukko-Ylijumala/knownfiles"
 license = "MIT OR Apache-2.0"
-categories = ["database", "caching", "web-programming::http-server"]
-keywords = ["vendor-data", "checksums", "cache", "linux"]
 publish = false
 edition = "2024"
 
+[workspace.dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[workspace.dependencies.strum]
+version = "0.28"
+features = ["derive"]
+
+[package]
+name = "knownfiles"
+version.workspace = true
+authors.workspace = true
+description = "Vendor data database, API and cache for wp-scanner, malware scan and friends"
+readme = "README.md"
+repository.workspace = true
+license.workspace = true
+categories = ["database", "caching", "web-programming::http-server"]
+keywords = ["vendor-data", "checksums", "cache", "linux"]
+publish.workspace = true
+edition.workspace = true
+
 [dependencies]
+anyhow = "1"
+
+# the keys, digests and manifest format shared with the scanners
+[dependencies.knownfiles-model]
+path = "model"
+
+[dependencies.clap]
+version = "4.5"
+features = ["derive"]
 
 [profile.release]
 opt-level = 3

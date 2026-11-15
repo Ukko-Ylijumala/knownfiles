@@ -4,7 +4,7 @@ Carried over from the wp-scanner session of 2026-11-15, where the idea
 started because wp-scanner's checksum verification plan
 (`docs/checksum-verification-plan.md` in that repository) is where the
 need showed up. This is not a design: the section "Decided" is what
-Mikko has stated, everything under "Ideas" is a proposal nobody has
+has been settled, everything under "Ideas" is a proposal nobody has
 agreed to yet, and "Open decisions" is what a design has to settle
 first.
 
