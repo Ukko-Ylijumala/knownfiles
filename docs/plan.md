@@ -248,9 +248,20 @@ kept in one directory: 739 files, 3.0 GB (2026-11-15), as
 - `drupal/` (Drupal 7 core, drush) and `apps/` (elFinder, Moodle, SMF,
   timthumb, Zenphoto) as `<name>-<version>.tar.gz`.
 
+`knownfiles sidecar PATH...` (built) writes
+`<archive>.manifest.json` beside each archive: the archive's own
+digests (md5, sha1, sha256, sha512, blake3) and, per file, the path as
+the archive has it, the size, md5, sha256 and blake3; links and other
+entries listed apart. With those, what an archive holds is readable
+without opening it. Over this archive: 479,141 files, 9.1 GB unpacked,
+of which 259,987 distinct contents in 5.0 GB; the manifests are
+159 MB.
+
 `knownfiles import DIR` reads such a tree into the database and the
 store: the first real data, and the test of ingest before any fetching
-exists. What it has to decide per file:
+exists. It can take paths and digests from the manifests and open an
+archive only for the contents the store lacks. What it has to decide
+per file:
 
 - **The key from the file name.** Unambiguous for the WordPress
   directories. A Composer name `a-b-c.1.2.3` does not say where the
@@ -293,9 +304,12 @@ the database, hashed.
 ### Tests
 
 - Model crate: plain unit tests.
-- Server: `sqlx::test` against a local PostgreSQL when `DATABASE_URL`
-  is set, skipped otherwise; a throwaway cluster under `/dev/shm`
-  serves on a development machine. Ingest tests read the fixture
+- Server: against a local PostgreSQL, two databases. `knownfiles` is
+  the development database, filled from real archives; its dump is
+  the seed of the production one. `knownfiles-test` belongs to the
+  tests: they run when `KNOWNFILES_TEST_DATABASE_URL` names it and
+  are skipped otherwise, and they may empty it at will. Ingest tests
+  read the fixture
   archives from disk and serve them from an in-process HTTP stub, so
   nothing reaches the network.
 - Queries are runtime-checked statics and `sql/` files, not `query!`

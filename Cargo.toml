@@ -34,6 +34,28 @@ edition.workspace = true
 
 [dependencies]
 anyhow = "1"
+serde_json = "1"
+rayon = "1.12"
+walkdir = "2.5"
+# reading release archives: zip and gzipped tar
+tar = "0.4"
+flate2 = "1.1"
+# every digest of a file in one read
+blake3 = "1.8"
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+
+[dependencies.serde]
+workspace = true
+
+[dependencies.strum]
+workspace = true
+
+[dependencies.zip]
+version = "9.5"
+default-features = false
+features = ["deflate", "deflate64", "bzip2", "lzma", "zstd"]
 
 # the keys, digests and manifest format shared with the scanners
 [dependencies.knownfiles-model]

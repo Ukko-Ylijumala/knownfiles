@@ -3,15 +3,28 @@
 //! knownfiles: the vendor data database, API and cache behind wp-scanner,
 //! the malware scanner and friends.
 
+mod archive;
 mod cli;
+mod hash;
+mod sidecar;
+
+use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::Parser;
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Cmd};
+use crate::sidecar::Totals;
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
-    // Nothing is built yet: docs/plan.md has the order of work.
-    bail!("{:?}: not implemented yet", cli.cmd)
+    match cli.cmd {
+        Cmd::Sidecar { paths, force } => {
+            let Totals { written, kept, failed } = sidecar::run(&paths, force)?;
+            eprintln!("{written} written, {kept} kept, {failed} failed");
+            Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        // The rest is not built yet: docs/plan.md has the order of work.
+        other => bail!("{other:?}: not implemented yet"),
+    }
 }

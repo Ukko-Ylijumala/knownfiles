@@ -11,6 +11,7 @@ pub mod digest;
 pub mod ecosystem;
 pub mod key;
 pub mod manifest;
+pub mod sidecar;
 
 pub use digest::{Algo, Digests};
 pub use ecosystem::Ecosystem;

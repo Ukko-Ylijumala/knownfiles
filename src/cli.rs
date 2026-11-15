@@ -42,6 +42,18 @@ pub enum Cmd {
         dir: PathBuf,
     },
 
+    /// Write a manifest (<archive>.manifest.json) beside each release archive: its files,
+    /// their sizes and digests, readable without opening the archive
+    Sidecar {
+        /// Archives, or directories searched for them (.zip, .tar.gz, .tgz)
+        #[arg(required = true, value_name = "PATH")]
+        paths: Vec<PathBuf>,
+
+        /// Write again where a manifest exists already
+        #[arg(long)]
+        force: bool,
+    },
+
     /// Bring the database's schema up to date
     Migrate,
 
