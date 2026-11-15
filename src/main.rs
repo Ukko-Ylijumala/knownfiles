@@ -14,13 +14,14 @@ use anyhow::{Result, bail};
 use clap::Parser;
 
 use crate::cli::{Cli, Cmd};
-use crate::sidecar::Totals;
+use crate::sidecar::{Layout, Totals};
 
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Sidecar { paths, force } => {
-            let Totals { written, kept, failed } = sidecar::run(&paths, force)?;
+        Cmd::Sidecar { paths, force, compact } => {
+            let layout = if compact { Layout::Compact } else { Layout::Pretty };
+            let Totals { written, kept, failed } = sidecar::run(&paths, force, layout)?;
             eprintln!("{written} written, {kept} kept, {failed} failed");
             Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }

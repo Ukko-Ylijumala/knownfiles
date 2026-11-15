@@ -52,6 +52,10 @@ pub enum Cmd {
         /// Write again where a manifest exists already
         #[arg(long)]
         force: bool,
+
+        /// Write the JSON on one line instead of indented (with --force, also over what exists)
+        #[arg(long)]
+        compact: bool,
     },
 
     /// Bring the database's schema up to date

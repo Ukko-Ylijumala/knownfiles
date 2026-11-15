@@ -33,6 +33,16 @@ pub enum Outcome {
     Kept,
 }
 
+/// How a manifest's JSON is laid out. Either way it is one document ending in a newline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Indented, a field to a line: to be read and diffed.
+    #[default]
+    Pretty,
+    /// On one line, without the whitespace.
+    Compact,
+}
+
 /// The counts of a run, for its last line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -100,7 +110,13 @@ pub fn scan(path: &Path, format: ArchiveFormat) -> Result<ArchiveManifest> {
 }
 
 /// Write the manifest of the archive at `path` beside it, unless it has one and `force` is off.
-pub fn write_for(path: &Path, format: ArchiveFormat, force: bool) -> Result<Outcome> {
+/// One that is kept keeps its layout, whatever `layout` says.
+pub fn write_for(
+    path: &Path,
+    format: ArchiveFormat,
+    force: bool,
+    layout: Layout,
+) -> Result<Outcome> {
     let target: PathBuf = sidecar_path(path);
     if !force && target.exists() {
         return Ok(Outcome::Kept);
@@ -112,7 +128,10 @@ pub fn write_for(path: &Path, format: ArchiveFormat, force: bool) -> Result<Outc
     let tmp = PathBuf::from(tmp);
     let written = (|| -> Result<()> {
         let mut out = BufWriter::new(File::create(&tmp)?);
-        serde_json::to_writer_pretty(&mut out, &manifest)?;
+        match layout {
+            Layout::Pretty => serde_json::to_writer_pretty(&mut out, &manifest)?,
+            Layout::Compact => serde_json::to_writer(&mut out, &manifest)?,
+        }
         out.write_all(b"\n")?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         fs::rename(&tmp, &target)?;
@@ -149,12 +168,12 @@ fn archives(paths: &[PathBuf]) -> Result<Vec<(PathBuf, ArchiveFormat)>> {
 }
 
 /// The command: a manifest beside every archive under `paths`, the archives read in parallel.
-pub fn run(paths: &[PathBuf], force: bool) -> Result<Totals> {
+pub fn run(paths: &[PathBuf], force: bool, layout: Layout) -> Result<Totals> {
     let found = archives(paths)?;
     let outcomes: Vec<Result<Outcome, String>> = found
         .par_iter()
         .map(|(path, format)| {
-            write_for(path, *format, force).map_err(|e| {
+            write_for(path, *format, force, layout).map_err(|e| {
                 let why = format!("{}: {e:#}", path.display());
                 eprintln!("failed: {why}");
                 why
@@ -227,7 +246,7 @@ mod tests {
         fs::write(scratch.0.join("notes.txt"), b"not an archive").unwrap();
 
         let roots = [scratch.0.clone()];
-        assert_eq!(run(&roots, false).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
+        assert_eq!(run(&roots, false, Layout::Pretty).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
         let side: PathBuf = sidecar_path(&zip);
         assert_eq!(side, sub.join("demo.1.0.zip.manifest.json"));
         let text: String = fs::read_to_string(&side).unwrap();
@@ -252,11 +271,19 @@ mod tests {
 
         // a second run keeps what is there, a forced one writes again; a manifest is never taken for an archive
         fs::write(&side, b"by hand").unwrap();
-        assert_eq!(run(&roots, false).unwrap(), Totals { written: 0, kept: 2, failed: 1 });
+        assert_eq!(run(&roots, false, Layout::Pretty).unwrap(), Totals { written: 0, kept: 2, failed: 1 });
         assert_eq!(fs::read(&side).unwrap(), b"by hand");
-        assert_eq!(run(&roots, true).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
+        assert_eq!(run(&roots, true, Layout::Pretty).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
         assert_eq!(fs::read_to_string(&side).unwrap(), text);
+        // compact: the same manifest on one line, and only where it is written
+        assert_eq!(run(&roots, false, Layout::Compact).unwrap(), Totals { written: 0, kept: 2, failed: 1 });
+        assert_eq!(fs::read_to_string(&side).unwrap(), text);
+        assert_eq!(run(&roots, true, Layout::Compact).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
+        let compact: String = fs::read_to_string(&side).unwrap();
+        assert!(compact.ends_with("}\n") && compact.lines().count() == 1, "{compact}");
+        assert!(compact.len() < text.len());
+        assert_eq!(serde_json::from_str::<ArchiveManifest>(&compact).unwrap(), read);
         // a file named outright must be an archive
-        assert!(run(&[scratch.0.join("notes.txt")], false).is_err());
+        assert!(run(&[scratch.0.join("notes.txt")], false, Layout::Pretty).is_err());
     }
 }
