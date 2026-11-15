@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use knownfiles_model::Ecosystem;
+use knownfiles_model::{Ecosystem, Kind};
 
 /// The vendor data database, API and cache.
 #[derive(Debug, Parser)]
@@ -27,7 +27,7 @@ pub enum Cmd {
     /// Read one release into the database and the store, from the upstream or from FILE
     Ingest {
         ecosystem: Ecosystem,
-        kind: String,
+        kind: Kind,
         slug: String,
         version: String,
 

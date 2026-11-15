@@ -2,11 +2,17 @@
 
 /*!
 knownfiles-model: what the knownfiles server and its clients have in
-common, without any I/O. The ecosystems are here; the release key and
-its validation, the digests, and the manifest and bundle formats come
-with step A of `docs/plan.md`.
+common, without any I/O: the ecosystems and kinds, the release key and
+its validation, the digests, and the manifest's text formats. A
+scanner depends on this crate alone.
 */
 
+pub mod digest;
 pub mod ecosystem;
+pub mod key;
+pub mod manifest;
 
+pub use digest::{Algo, Digests};
 pub use ecosystem::Ecosystem;
+pub use key::{KeyError, Kind, ReleaseKey};
+pub use manifest::{Entry, Format, Manifest, ManifestError, Source};

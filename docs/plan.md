@@ -167,6 +167,19 @@ The choices in it worth a second look:
 - **`kind` is `text`, `ecosystem` an enum type.** The kinds differ per
   ecosystem (Joomla has eight or so); the model crate's enums validate
   the pair, the database does not.
+- **A core is kind `core` under its ecosystem's own name as slug**:
+  `wordpress/core/wordpress`, as wp-scanner files it, and
+  `joomla/core/joomla`, `drupal/core/drupal` after it. Other systems
+  name WordPress core differently (type `wordpress`, slug `core`, in
+  the vulnerability data that may be incorporated later); the model
+  crate holds that mapping in one place.
+- **WordPress slugs are lowercase.** wordpress.org's always are, and a
+  directory found as `Avada` is the same product as `avada`
+  everywhere else in the ecosystem's tooling. The model crate's key
+  lowercases a WordPress slug when it is made, so the database only
+  ever sees one form and needs no case-insensitive index. Other
+  ecosystems keep their slugs as given until their own rules are
+  known.
 - **`variant`** is the locale for a localized core build, empty
   otherwise.
 - **The ecosystems go past the two CMSes from the start**, because the
@@ -182,6 +195,14 @@ The choices in it worth a second look:
 - **Trust tiers, verdicts and revocation are not here yet.** Each is
   a column or a small table added by its own migration when its phase
   comes.
+- **Vulnerabilities are not here yet either**, and nothing above is in
+  their way. When they come: they attach to `component`; their key is
+  an id of this database's own plus `(source, source_id)`, since one
+  feed's integer does not survive a second feed; and because an
+  advisory is a version range and a release an exact version, the
+  link from an advisory to the releases it covers is computed with a
+  lenient version comparison when either side is ingested, not joined
+  in SQL.
 
 ### The blob store
 
@@ -257,9 +278,10 @@ do in-process.
   stream, a status line per release followed by its manifest when
   there is one. A release the caller already has is skipped by an
   optional fifth column, the digest of the manifest it holds.
-- **`GET /v1/digest/{hex}`**: the algorithm told by the length; the
-  blob's digests and size, and the releases and paths it occurs in,
-  capped.
+- **`GET /v1/digest/{hex}`**: the blob's digests and size, and the
+  releases and paths it occurs in, capped. The length tells MD5 from
+  the others but not SHA-256 from BLAKE3 (both 64 hex digits), so a
+  64-digit lookup tries both columns unless `?algo=` names one.
 - **`GET /v1/health`**: no token.
 
 ### Configuration
