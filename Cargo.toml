@@ -1,0 +1,24 @@
+[package]
+name = "knownfiles"
+version = "0.1.0"
+authors = ["Mikko Tanner <mikko.tanner@gmail.com>"]
+description = "Vendor data database, API and cache for wp-scanner, malware scan and friends"
+readme = "README.md"
+repository = "https://github.com/Ukko-Ylijumala/knownfiles"
+license = "MIT OR Apache-2.0"
+categories = ["database", "caching", "web-programming::http-server"]
+keywords = ["vendor-data", "checksums", "cache", "linux"]
+publish = false
+edition = "2024"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+# Enable to make release builds include debug info
+#debug = true
+
+[[bin]]
+name = "knownfiles"
+path = "src/main.rs"

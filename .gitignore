@@ -1,0 +1,27 @@
+# Rust section
+target/
+Cargo.lock
+.cargo
+
+# Profiling etc:
+*.log
+perf.data*
+heaptrack.*
+
+# misc development files:
+/config.yaml
+/tmp
+/dist
+*.bak
+*.old
+.worktrees/
+
+# Local LLM stuff
+.claude
+
+# Testing: scratch trees and snapshots from manual runs; the fixtures the
+# test build reads (include_str!) are tracked
+/tests/*
+!/tests/fixtures/
+tmp/
+*.snapshot
