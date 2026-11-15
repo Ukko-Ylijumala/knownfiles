@@ -3,7 +3,7 @@
 Phase 1: the first end-to-end slice. `ideas.md` holds the background
 and the wider list of ideas; this document is what is agreed for the
 start, and a sketch of the rest of phase 1 that is still to be scoped.
-Nothing is built yet.
+Steps A and B of the order of work are built; C to E are not.
 
 ## Agreed (2026-11-15)
 
@@ -149,6 +149,24 @@ CREATE TABLE api_token (
 );
 ```
 
+**As built** (`migrations/0001_releases.sql`), the first migration
+differs from the sketch above in this:
+
+- It holds `blob`, `component`, `release`, `path` and `release_file`
+  only. `fetch_job` and `api_token` come as migrations of their own
+  with the steps that use them (C and D), so they can still change.
+- `release` records the archive it was read from: `archive_name`,
+  `archive_format`, the digests upstreams publish (`archive_sha256`,
+  `archive_sha1`, `archive_md5`) beside `archive_blake3`, and
+  `archive_root`, the leading directory the paths are stored without.
+  `skipped_count` counts the entries that are no files of the release
+  (links, names that cannot be a path).
+- Slugs, versions, variants and paths are `COLLATE "C"`.
+- `release_file` has an index on `path_id` as well.
+- A revision is made by content: the same archive under the same key
+  is recorded once, a different archive under that key is its next
+  revision.
+
 The choices in it worth a second look:
 
 - **A blob needs its content.** All three digests are `NOT NULL`, so a
@@ -257,17 +275,33 @@ without opening it. Over this archive: 479,141 files, 9.1 GB unpacked,
 of which 259,987 distinct contents in 5.0 GB; the manifests are
 159 MB.
 
-`knownfiles import DIR` reads such a tree into the database and the
-store: the first real data, and the test of ingest before any fetching
-exists. It can take paths and digests from the manifests and open an
-archive only for the contents the store lacks. What it has to decide
-per file:
+`knownfiles import DIR` (built) reads such a tree into the database
+and the store: the first real data, and the test of ingest before any
+fetching exists. It reads the archives themselves, not the manifests
+beside them (the whole collection takes some twenty seconds), and
+passes over an archive a release was read from already. A trial over
+this archive into the test database: 727 releases of 323 components,
+476,782 files on 218,994 distinct paths, 258,506 contents (4.7 GB,
+2.1 GB in the store), each release equal to its manifest; the
+database is 212 MB. Twelve archives are refused, for
+`knownfiles ingest ... --file` with the key spelled out: nine
+Composer packages whose `composer.json` gives another name than the
+file (renamed since: `guzzle/guzzle`, `rhumsaa/uuid`,
+`endroid/qrcode`; or filed as `phpseclib-<version>`), drush under
+`drupal/`, and two plugin zips not named `<slug>.<version>.zip`.
+What it has to decide per file:
 
 - **The key from the file name.** Unambiguous for the WordPress
   directories. A Composer name `a-b-c.1.2.3` does not say where the
   vendor ends; the archive's own `composer.json` does, so the name is
-  read from inside. `apps/` and `drupal/` need a small table of names
-  or flags on the command line.
+  read from inside, and must be what the file name begins with.
+  `apps/` is `<name>-<version>`, an `app` package; `drupal/` knows
+  Drupal core only.
+- **The leading directory.** A WordPress archive's must be the
+  component's own (`akismet/`, core's `wordpress/`) and is stripped;
+  four plugin zips here have none and are taken as they are. Any
+  other ecosystem's single leading directory is the archive's
+  wrapping, whatever its name, and is stripped.
 - **The source.** These were fetched from the official hosts, but
   nothing in the file says so; they go in as `source = 'import'`, and
   the cross-check against published checksums, where there are any,
@@ -317,10 +351,12 @@ the database, hashed.
 
 ### Order of work
 
-- **A**: the workspace split; the model crate (keys, digests, the
+- **A** (built): the workspace split; the model crate (keys, digests, the
   manifest format in both versions, with wp-scanner's fixtures).
-- **B**: migrations, the blob store, `ingest` from a local archive,
-  `import` over the existing archive directory.
+- **B** (built): migrations, the blob store, `ingest` from a local
+  archive, `import` over the existing archive directory. The
+  development database is not filled yet: that waits for where its
+  store is to live.
 - **C**: fetching from wordpress.org, the checksum cross-check, the
   job queue and the worker.
 - **D**: `serve`: tokens, the manifest endpoints, the digest lookup.

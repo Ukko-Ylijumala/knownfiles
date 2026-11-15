@@ -45,6 +45,11 @@ blake3 = "1.8"
 sha2 = "0.11"
 sha1 = "0.11"
 md-5 = "0.11"
+# the blob store: contents compressed, large entries spooled to disk on their way in
+zstd = "0.14"
+tempfile = "3"
+serde_yaml = "0.9"
+futures-util = "0.3"
 
 [dependencies.serde]
 workspace = true
@@ -60,6 +65,25 @@ features = ["deflate", "deflate64", "bzip2", "lzma", "zstd"]
 # the keys, digests and manifest format shared with the scanners
 [dependencies.knownfiles-model]
 path = "model"
+
+[dependencies.tokio]
+version = "1"
+features = ["rt-multi-thread", "macros", "sync"]
+
+# queries are runtime-checked statics and sql/ files: the build needs no database
+[dependencies.sqlx]
+version = "0.9"
+default-features = false
+features = ["runtime-tokio", "postgres", "migrate", "macros"]
+
+# Not used by name. sqlx 0.9.0 takes the default database user from whoami but builds it
+# without "std", which leaves a stub answering "anonymous": a URL without a user (peer
+# authentication over the local socket) then logs in as nobody. Turning the feature on
+# here turns it on for sqlx's copy.
+[dependencies.whoami]
+version = "2"
+default-features = false
+features = ["std"]
 
 [dependencies.clap]
 version = "4.5"

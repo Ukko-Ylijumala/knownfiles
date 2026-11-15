@@ -54,6 +54,20 @@ impl ArchiveFormat {
         }
     }
 
+    /// The ending the format's files are stored under, without its dot.
+    pub fn extension(self) -> &'static str {
+        self.suffixes()[0].trim_start_matches('.')
+    }
+
+    /// An archive's file name without the format's ending: `akismet.5.3` of `akismet.5.3.zip`.
+    pub fn stem(self, name: &str) -> &str {
+        let lower: String = name.to_ascii_lowercase();
+        match self.suffixes().iter().find(|s| lower.ends_with(*s)) {
+            Some(suffix) => &name[..name.len() - suffix.len()],
+            None => name,
+        }
+    }
+
     /// The format of the archive at `path`, by its name; [None] for a file that is no archive read here.
     pub fn of_path(path: &Path) -> Option<Self> {
         let name: String = path.file_name()?.to_str()?.to_ascii_lowercase();
@@ -228,6 +242,10 @@ pub(crate) mod tests {
         ] {
             assert_eq!(ArchiveFormat::of_path(Path::new(name)), format, "{name}");
         }
+        assert_eq!((ArchiveFormat::Zip.extension(), ArchiveFormat::TarGz.extension()), ("zip", "tar.gz"));
+        assert_eq!(ArchiveFormat::Zip.stem("AKISMET.5.3.ZIP"), "AKISMET.5.3");
+        assert_eq!(ArchiveFormat::TarGz.stem("moodle-401.tgz"), "moodle-401");
+        assert_eq!(ArchiveFormat::TarGz.stem("notes.txt"), "notes.txt");
     }
 
     #[test]

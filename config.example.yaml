@@ -1,0 +1,9 @@
+# knownfiles' configuration. Copy to config.yaml (git-ignored) or name another with --config.
+
+database:
+  # a PostgreSQL URL; this one is a local server over its socket
+  url: postgres:///knownfiles?host=/var/run/postgresql
+
+store:
+  # where contents and archives are kept, by digest; made if missing
+  root: /var/lib/knownfiles/store

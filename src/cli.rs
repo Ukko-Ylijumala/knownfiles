@@ -31,12 +31,17 @@ pub enum Cmd {
         slug: String,
         version: String,
 
+        /// The locale of a localized build
+        #[arg(long, value_name = "LOCALE", default_value = "")]
+        variant: String,
+
         /// A local archive instead of the upstream's
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
     },
 
-    /// Read a directory of release archives into the database and the store
+    /// Read a directory of release archives into the database and the store: DIR's
+    /// subdirectories wp-core, wp-plugins, wp-themes, composer, drupal and apps
     Import {
         #[arg(value_name = "DIR")]
         dir: PathBuf,

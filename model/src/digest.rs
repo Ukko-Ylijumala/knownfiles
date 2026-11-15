@@ -107,6 +107,14 @@ pub fn to_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// The bytes a hex digest stands for; [None] unless it is an even number of hex digits.
+pub fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect()
+}
+
 /* ===== tests ===== */
 
 #[cfg(test)]
@@ -130,6 +138,11 @@ mod tests {
         assert_eq!(Algo::of_hex_len(64), [Algo::Sha256, Algo::Blake3]);
         assert!(Algo::of_hex_len(40).is_empty());
         assert_eq!(to_hex(&[0x00, 0x9f, 0xa0, 0xff]), "009fa0ff");
+        assert_eq!(from_hex("009FA0ff"), Some(vec![0x00, 0x9f, 0xa0, 0xff]));
+        assert_eq!(from_hex(""), Some(Vec::new()));
+        for bad in ["0", "0g", "+f", "é0"] {
+            assert_eq!(from_hex(bad), None, "{bad}");
+        }
     }
 
     #[test]
