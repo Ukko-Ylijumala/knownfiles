@@ -8,6 +8,7 @@ mod cli;
 mod config;
 mod db;
 mod hash;
+mod identify;
 mod import;
 mod ingest;
 mod sidecar;

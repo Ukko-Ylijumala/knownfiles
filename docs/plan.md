@@ -283,20 +283,40 @@ passes over an archive a release was read from already. A trial over
 this archive into the test database: 727 releases of 323 components,
 476,782 files on 218,994 distinct paths, 258,506 contents (4.7 GB,
 2.1 GB in the store), each release equal to its manifest; the
-database is 212 MB. Twelve archives are refused, for
-`knownfiles ingest ... --file` with the key spelled out: nine
-Composer packages whose `composer.json` gives another name than the
-file (renamed since: `guzzle/guzzle`, `rhumsaa/uuid`,
-`endroid/qrcode`; or filed as `phpseclib-<version>`), drush under
-`drupal/`, and two plugin zips not named `<slug>.<version>.zip`.
-What it has to decide per file:
+database is 212 MB. Twelve archives were refused then, when the key
+was read off the file name alone: nine Composer packages whose
+`composer.json` gives another name than the file (renamed since:
+`guzzle/guzzle`, `rhumsaa/uuid`, `endroid/qrcode`; or filed as
+`phpseclib-<version>`), drush under `drupal/`, and two plugin zips not
+named `<slug>.<version>.zip`. What it has to decide per file:
 
-- **The key from the file name.** Unambiguous for the WordPress
-  directories. A Composer name `a-b-c.1.2.3` does not say where the
-  vendor ends; the archive's own `composer.json` does, so the name is
-  read from inside, and must be what the file name begins with.
-  `apps/` is `<name>-<version>`, an `app` package; `drupal/` knows
-  Drupal core only.
+- **The key, from the archive itself** (`src/identify.rs`). A release
+  says what it is: WordPress core in `wp-includes/version.php` (its
+  locale too), Drupal core in `core/lib/Drupal.php` or
+  `includes/bootstrap.inc`, a plugin in the header of its main file
+  and a theme in `style.css` (the slug is the archive's directory), a
+  Composer package in `composer.json` (the version from there, from
+  the file name after the package's name, or last from a directory
+  `<package>-<version>`). The file name is a second witness: where it
+  gives a version as well, the two must agree, or the archive is
+  refused. The section it is filed in is the hint between two
+  readings (a plugin with a `composer.json`); a hint the contents do
+  not bear out falls back on the upstream's naming of the file
+  (`<slug>.<version>`, `wordpress-<version>`, `drupal-<version>`), and
+  then on whatever else the archive says it is, so a package filed
+  under `drupal/` is still a package. `apps/` has no marker: it stays
+  `<name>-<version>` by file name. Joomla has no reading yet.
+- **A header against a file name.** Over this archive nine plugin
+  zips are refused this way (`w3-total-cache.1.2.zip` says 2.10.6
+  inside, `wordpress-seo.28.4.zip` says 28.5-RC2, `megamenu.3.10.7.zip`
+  says 3.10.7.1, and six more). Checked against wordpress.org's
+  checksums on 2026-11-17: there is no w3-total-cache 1.2, the
+  wordpress-seo zip differs from the published 28.4 in 103 of 1,964
+  files, megamenu's in 5 of 149. These are not the releases their
+  names say; step C's cross-check is what settles such a case. The nine
+  went into the development database under their file names before
+  this was built; on 2026-11-17 they were removed from it, from the
+  store and from the archive directory, which leaves 730 releases.
 - **The leading directory.** A WordPress archive's must be the
   component's own (`akismet/`, core's `wordpress/`) and is stripped;
   four plugin zips here have none and are taken as they are. Any
@@ -355,8 +375,9 @@ the database, hashed.
   manifest format in both versions, with wp-scanner's fixtures).
 - **B** (built): migrations, the blob store, `ingest` from a local
   archive, `import` over the existing archive directory. The
-  development database is not filled yet: that waits for where its
-  store is to live.
+  development database was filled from the archive directory on
+  2026-11-17 (739 releases: the twelve refused archives above were
+  renamed to the expected shape and went in on the second run).
 - **C**: fetching from wordpress.org, the checksum cross-check, the
   job queue and the worker.
 - **D**: `serve`: tokens, the manifest endpoints, the digest lookup.
