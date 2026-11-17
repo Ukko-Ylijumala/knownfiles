@@ -7,3 +7,12 @@ database:
 store:
   # where contents and archives are kept, by digest; made if missing
   root: /var/lib/knownfiles/store
+
+# fetching from the upstreams; every key is optional, these are the defaults
+fetch:
+  # what the fetcher calls itself in its requests
+  user_agent: knownfiles/0.1.1
+  # seconds between two requests to an upstream
+  delay_seconds: 2
+  wordpress_downloads: https://downloads.wordpress.org
+  wordpress_api: https://api.wordpress.org

@@ -68,7 +68,13 @@ path = "model"
 
 [dependencies.tokio]
 version = "1"
-features = ["rt-multi-thread", "macros", "sync"]
+features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"]
+
+# fetching from the upstreams: TLS in the binary, which the scanners must do without
+[dependencies.reqwest]
+version = "0.13"
+default-features = false
+features = ["rustls", "json"]
 
 # queries are runtime-checked statics and sql/ files: the build needs no database
 [dependencies.sqlx]

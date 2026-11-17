@@ -73,7 +73,7 @@ pub(crate) mod tests {
     async fn the_migrations_apply_and_are_applied_once() {
         let Some((_turn, pool)) = fresh().await else { return };
         assert!(migrate(&pool).await.unwrap() >= 1);
-        let tables = vec!["blob", "component", "release", "path", "release_file"];
+        let tables = vec!["blob", "component", "release", "path", "release_file", "fetch_job"];
         let found: i64 = sqlx::query_scalar(SEL_TABLES).bind(&tables).fetch_one(&pool).await.unwrap();
         assert_eq!(found, tables.len() as i64);
     }

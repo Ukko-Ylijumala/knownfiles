@@ -3,7 +3,7 @@
 Phase 1: the first end-to-end slice. `ideas.md` holds the background
 and the wider list of ideas; this document is what is agreed for the
 start, and a sketch of the rest of phase 1 that is still to be scoped.
-Steps A and B of the order of work are built; C to E are not.
+Steps A to C of the order of work are built; D and E are not.
 
 ## Agreed (2026-11-15)
 
@@ -153,8 +153,12 @@ CREATE TABLE api_token (
 differs from the sketch above in this:
 
 - It holds `blob`, `component`, `release`, `path` and `release_file`
-  only. `fetch_job` and `api_token` come as migrations of their own
-  with the steps that use them (C and D), so they can still change.
+  only. `fetch_job` came with step C (`migrations/0002_fetch.sql`,
+  as sketched, with an index on the jobs that are due); `api_token`
+  comes with step D, so it can still change.
+- The second migration also gives `release` the verdict of the
+  cross-check: `checked` (`unchecked`, `matched`, `differed`,
+  `unpublished`), `check_note` and `checked_at`.
 - `release` records the archive it was read from: `archive_name`,
   `archive_format`, the digests upstreams publish (`archive_sha256`,
   `archive_sha1`, `archive_md5`) beside `archive_blake3`, and
@@ -253,6 +257,38 @@ re-derivable.
 - The worker inside `serve` takes jobs with
   `FOR UPDATE SKIP LOCKED`, a few at a time, with a delay between
   requests to one upstream and a backoff on failure.
+
+**As built** (step C: `src/upstream.rs`, `src/fetch.rs`,
+`src/queue.rs`, `src/check.rs`):
+
+- **wordpress.org is the one upstream so far**: core (a locale's
+  build as the variant), plugins and themes. The base URLs are in the
+  configuration (`fetch:`), for a mirror or a test, as are the
+  `User-Agent` and the pause between requests (two seconds).
+- **The queue.** `knownfiles queue add` asks for a release, `queue
+  run` fetches what is due and stops, `queue list` shows what is not
+  done. `serve` will run the same worker without stopping. A job is
+  taken with `FOR UPDATE SKIP LOCKED` and held for thirty minutes; one
+  whose worker died comes due again by itself. A 404 for the archive
+  makes the job `unpublished`, and it stays so: the negative cache. A
+  failure waits one minute, then four times longer each time, and the
+  fifth is the last (`failed`). Asking again for a release that is
+  known in either way queues nothing.
+- **`knownfiles ingest` without `--file`** fetches one release the
+  same way, without the queue.
+- **The cross-check.** After a release is recorded, its files are
+  compared from the database with the checksums published for it
+  (plugins: MD5 and SHA-256, several per path where a tag was
+  re-released; core: MD5). It matches only with the same paths and
+  listed contents; a file the upstream does not list is a difference.
+  The note names how many differ, are missing and are not listed,
+  with a few paths of each. Themes have no published checksums and
+  stay `unchecked`. `knownfiles check` does the same for every
+  unchecked release, which is how the imported ones are settled.
+- **Not built:** the per-archive limits above (only the archive's
+  size is capped, at 1 GiB), core's `.md5`/`.sha1` files for the zip
+  itself, and no identification of a fetched archive's contents
+  against its key beyond the leading directory.
 
 ### The existing archive
 
@@ -378,8 +414,8 @@ the database, hashed.
   development database was filled from the archive directory on
   2026-11-17 (739 releases: the twelve refused archives above were
   renamed to the expected shape and went in on the second run).
-- **C**: fetching from wordpress.org, the checksum cross-check, the
-  job queue and the worker.
+- **C** (built): fetching from wordpress.org, the checksum
+  cross-check, the job queue and the worker.
 - **D**: `serve`: tokens, the manifest endpoints, the digest lookup.
 - **E**: wp-scanner's side: `--fetch` against the service. In that
   repository.

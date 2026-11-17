@@ -4,42 +4,77 @@
 //! the malware scanner and friends.
 
 mod archive;
+mod check;
 mod cli;
 mod config;
 mod db;
+mod fetch;
 mod hash;
 mod identify;
 mod import;
 mod ingest;
+mod queue;
 mod sidecar;
 mod store;
+mod upstream;
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use knownfiles_model::{ReleaseKey, Source};
+use knownfiles_model::{KeyError, ReleaseKey, Source};
 use sqlx::PgPool;
 use tokio::runtime::Runtime;
 
-use crate::cli::{Cli, Cmd};
+use crate::check::Verdict;
+use crate::cli::{Cli, Cmd, QueueCmd, ReleaseArgs};
 use crate::config::Config;
 use crate::ingest::Outcome;
 use crate::sidecar::Layout;
 use crate::store::{DirStore, Store};
+use crate::upstream::Upstream;
 
 /// The exit code of a run in which `failed` things failed.
 fn exit_of(failed: usize) -> ExitCode {
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-/// The database and the store the configuration at `path` names.
-async fn open(path: &Path) -> Result<(PgPool, Arc<dyn Store>)> {
+/// What a command works with, as the configuration names it.
+struct Opened {
+    pool: PgPool,
+    store: Arc<dyn Store>,
+    upstream: Upstream,
+    /// The pause between two requests to an upstream.
+    pause: Duration,
+}
+
+impl ReleaseArgs {
+    fn key(&self) -> Result<ReleaseKey, KeyError> {
+        ReleaseKey::new(self.ecosystem, self.kind, &self.slug, &self.version, &self.variant)
+    }
+}
+
+/// The database, the store and the upstreams the configuration at `path` names.
+async fn open(path: &Path) -> Result<Opened> {
     let config = Config::load(path)?;
     let pool: PgPool = db::connect(&config.database.url).await?;
-    Ok((pool, Arc::new(DirStore::open(&config.store.root)?)))
+    Ok(Opened {
+        pool,
+        store: Arc::new(DirStore::open(&config.store.root)?),
+        upstream: Upstream::new(&config.fetch)?,
+        pause: Duration::from_secs(config.fetch.delay_seconds),
+    })
+}
+
+/// A recorded release's line: `{key}: revision N, M files`, or that it was there.
+fn show(key: &ReleaseKey, outcome: Outcome) {
+    match outcome {
+        Outcome::Ingested(done) => println!("{key}: revision {}, {} files", done.revision, done.files),
+        Outcome::Kept(done) => println!("{key}: kept, this archive is its revision {}", done.revision),
+    }
 }
 
 /// The commands that work on the database.
@@ -52,32 +87,70 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             eprintln!("the schema is up to date ({count} migrations)");
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Ingest { ecosystem, kind, slug, version, variant, file } => {
-            let key = ReleaseKey::new(ecosystem, kind, &slug, &version, &variant)?;
-            let Some(file) = file else {
-                bail!("fetching from an upstream is not built yet: give the archive with --file");
+        Cmd::Ingest { release, file } => {
+            let key: ReleaseKey = release.key()?;
+            let Opened { pool, store, upstream, .. } = open(&cli.config).await?;
+            let (outcome, skipped) = match file {
+                Some(file) => {
+                    let (outcome, contents) =
+                        ingest::ingest_file(&pool, store, &key, Source::Import, &file).await?;
+                    (outcome, contents.skipped)
+                }
+                None => {
+                    let Some(fetched) = fetch::release(&pool, store, &upstream, &key).await? else {
+                        bail!("{key}: the upstream has no such release");
+                    };
+                    let Verdict { checked, note } = fetched.verdict;
+                    let note: String = note.map(|note| format!(": {note}")).unwrap_or_default();
+                    eprintln!("{key}: against the published checksums: {checked}{note}");
+                    (fetched.outcome, fetched.skipped)
+                }
             };
-            let (pool, store) = open(&cli.config).await?;
-            let (outcome, contents) =
-                ingest::ingest_file(&pool, store, &key, Source::Import, &file).await?;
-            for skipped in &contents.skipped {
+            for skipped in &skipped {
                 eprintln!("{key}: left out: {skipped}");
             }
-            match outcome {
-                Outcome::Ingested(done) => {
-                    println!("{key}: revision {}, {} files", done.revision, done.files)
-                }
-                Outcome::Kept(done) => {
-                    println!("{key}: kept, this archive is its revision {}", done.revision)
-                }
-            }
+            show(&key, outcome);
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Import { dir } => {
-            let (pool, store) = open(&cli.config).await?;
+            let Opened { pool, store, .. } = open(&cli.config).await?;
             let totals = import::run(&pool, store, &dir).await?;
             let import::Totals { ingested, kept, failed } = totals;
             eprintln!("{ingested} ingested, {kept} kept, {failed} failed");
+            Ok(exit_of(failed))
+        }
+        Cmd::Queue { cmd: QueueCmd::Add { release } } => {
+            let key: ReleaseKey = release.key()?;
+            let Opened { pool, upstream, .. } = open(&cli.config).await?;
+            if upstream.archive_url(&key).is_none() {
+                bail!("no upstream is known for {key}");
+            }
+            println!("{key}: {}", queue::ask(&pool, &key).await?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Queue { cmd: QueueCmd::List } => {
+            let Opened { pool, .. } = open(&cli.config).await?;
+            for job in queue::list(&pool).await? {
+                let error: String = job.last_error.map(|e| format!(": {e}")).unwrap_or_default();
+                println!("{}: {}, {} attempts{error}", job.key, job.state, job.attempts);
+            }
+            let counts: Vec<String> =
+                queue::counts(&pool).await?.iter().map(|(state, n)| format!("{n} {state}")).collect();
+            eprintln!("{}", if counts.is_empty() { "nothing was asked for".to_string() } else { counts.join(", ") });
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Queue { cmd: QueueCmd::Run } => {
+            let Opened { pool, store, upstream, pause } = open(&cli.config).await?;
+            let fetch::Totals { done, unpublished, failed } =
+                fetch::work(&pool, store, &upstream, pause).await?;
+            eprintln!("{done} fetched, {unpublished} not published, {failed} failed");
+            Ok(exit_of(failed))
+        }
+        Cmd::Check => {
+            let Opened { pool, upstream, pause, .. } = open(&cli.config).await?;
+            let check::Totals { matched, differed, unpublished, failed } =
+                check::run(&pool, &upstream, pause).await?;
+            eprintln!("{matched} matched, {differed} differed, {unpublished} without checksums, {failed} failed");
             Ok(exit_of(failed))
         }
         // The rest is not built yet: docs/plan.md has the order of work.

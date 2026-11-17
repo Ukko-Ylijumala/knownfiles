@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use knownfiles_model::{Ecosystem, Kind};
 
 /// The vendor data database, API and cache.
@@ -26,19 +26,22 @@ pub enum Cmd {
 
     /// Read one release into the database and the store, from the upstream or from FILE
     Ingest {
-        ecosystem: Ecosystem,
-        kind: Kind,
-        slug: String,
-        version: String,
-
-        /// The locale of a localized build
-        #[arg(long, value_name = "LOCALE", default_value = "")]
-        variant: String,
+        #[command(flatten)]
+        release: ReleaseArgs,
 
         /// A local archive instead of the upstream's
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
     },
+
+    /// The releases asked of the upstreams
+    Queue {
+        #[command(subcommand)]
+        cmd: QueueCmd,
+    },
+
+    /// Hold every unchecked release against the checksums its upstream publishes
+    Check,
 
     /// Read a directory of release archives into the database and the store: DIR's
     /// subdirectories wp-core, wp-plugins, wp-themes, composer, drupal and apps
@@ -71,6 +74,32 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: TokenCmd,
     },
+}
+
+/// A release's key as arguments.
+#[derive(Debug, Args)]
+pub struct ReleaseArgs {
+    pub ecosystem: Ecosystem,
+    pub kind: Kind,
+    pub slug: String,
+    pub version: String,
+
+    /// The locale of a localized build
+    #[arg(long, value_name = "LOCALE", default_value = "")]
+    pub variant: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum QueueCmd {
+    /// Ask for a release: it is fetched when the queue is next run
+    Add {
+        #[command(flatten)]
+        release: ReleaseArgs,
+    },
+    /// The jobs that are not done, and how many there are of each state
+    List,
+    /// Fetch what is due, one release after another, and stop when nothing is
+    Run,
 }
 
 #[derive(Debug, Subcommand)]
