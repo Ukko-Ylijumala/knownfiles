@@ -35,9 +35,9 @@ WordPress only, the ecosystem a field from the start:
 The visible gain: wp-scanner's `--fetch` can point at the service, and
 themes become verifiable.
 
-Not in phase 1: the allow-file export (the natural phase 2), malware
-verdicts, the web UI, diffs, signing, pre-warming, noise learning,
-platform overlays, fleet observations.
+Not in phase 1: the allow-file export (phase 2, built: see "Phase 2"
+below), malware verdicts, the web UI, diffs, signing, pre-warming,
+noise learning, platform overlays, fleet observations.
 
 ## Sketch, to be scoped
 
@@ -541,6 +541,63 @@ needs around it.
   --service-wait 120` and no cache waited 28 seconds for five
   releases the service fetched meanwhile, and reported a line
   appended to `wp-includes/load.php` and a file added to a plugin.
+
+## Phase 2: the digest export
+
+Built 2026-11-17 (`src/export.rs`, `model/src/list.rs`). The malware
+scanner's allowlist is a set of BLAKE3 digests of whole files, and
+every content here has one, so the list is a query. The allowlist's
+own file format stays the scanner's: this service writes the digests
+as text, and the scanner's builder takes that text beside the trees it
+hashes itself.
+
+- **`knownfiles digests [--out FILE]`** writes the BLAKE3 of every
+  content the releases hold, each once, ascending. `--ecosystem` and
+  `--kind` (repeatable) narrow the releases, for a list per corpus.
+  With `--out` the file is written beside its name and renamed, whole
+  or not at all. The last line on standard error says how many digests
+  of how many releases.
+- **The digest list** (the model crate's `list`): a first line
+  `# knownfiles digests 1 blake3`, a digest per line in lowercase hex,
+  a last line `# end <count>`. Ascending hex is ascending bytes, so a
+  reader that wants a sorted array has one. A list without its last
+  line, or with another count, is cut short and is not a list.
+- **A release that differed is left out.** A release whose files
+  differed from the checksums its upstream publishes holds, beyond
+  the published, exactly what nothing vouches for; `--with-differed`
+  takes them too. A content such a release shares with one that did
+  not differ is on the list through that one. Releases with nothing
+  to be held against (themes, old cores, everything that is not
+  WordPress) are on it: they are archives somebody chose to import,
+  or wordpress.org's own.
+- **The scanner's side**: `zoner-malware-scan --hash-list FILE...`,
+  with or instead of `--hash-tree DIR...`, into one `--allowlist-out`.
+  It holds a list in this form to its header and count, and refuses
+  one of another algorithm: a SHA-256 is 64 hex digits too.
+- **Measured on the development database** (751 releases, 258,947
+  contents): 243,347 digests of 725 releases in 1.4 seconds; the 26
+  that differed hold 15,600 contents nothing else has. The scanner's
+  list over the unpacked corpus (`--hash-tree`, 479,612 files) has
+  313,011 digests. 252,501 are common to both; 6,446 are only here
+  (releases fetched or imported since the corpus was unpacked); and
+  60,510 are only in the corpus: PrestaShop, Joomla, MODX and Grav
+  (some 46,000 between them), premium plugins, loose files, none of
+  which has an archive in the archive directory. Built from both, the
+  list has 319,454.
+- **So the unpacked corpus is not yet done without.** What it would
+  take: the archives of those systems imported (`ingest --file`, or
+  an upstream for them), and the premium components likewise.
+- **Not built:** an endpoint serving the list (the report store
+  serves the merged allowlist to the fleet; this export feeds its
+  input), a subset per host or platform, and a mark that keeps a
+  shipped but dangerous file (a file manager, a database tool) off
+  the list.
+
+Who can put a content on the list is a question this raises: any
+client with a token can have a wordpress.org release fetched by asking
+for it, and its files are then exported. They are wordpress.org's
+bytes and no others, and the allowlist skips content detection only,
+but it is one more reason for the mark above.
 
 ## Sources
 

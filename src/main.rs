@@ -8,6 +8,7 @@ mod check;
 mod cli;
 mod config;
 mod db;
+mod export;
 mod fetch;
 mod hash;
 mod identify;
@@ -21,6 +22,7 @@ mod store;
 mod token;
 mod upstream;
 
+use std::io::{self, BufWriter};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
@@ -37,6 +39,7 @@ use crate::archive::Limits;
 use crate::check::Verdict;
 use crate::cli::{Cli, Cmd, QueueCmd, ReleaseArgs, TokenCmd};
 use crate::config::Config;
+use crate::export::{Exported, Selection};
 use crate::ingest::Outcome;
 use crate::sidecar::Layout;
 use crate::store::{DirStore, Store};
@@ -183,6 +186,20 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                  {unpublished} without checksums, {failed} failed"
             );
             Ok(exit_of(failed))
+        }
+        Cmd::Digests { out, ecosystem, kind, with_differed } => {
+            let Opened { pool, .. } = open(&cli.config).await?;
+            let selection = Selection { ecosystems: ecosystem, kinds: kind, differed: with_differed };
+            let Exported { digests, releases, left_out } = match &out {
+                Some(path) => export::digests_to(&pool, &selection, path).await?,
+                None => export::digests(&pool, &selection, &mut BufWriter::new(io::stdout().lock())).await?,
+            };
+            let left_out: String = match left_out {
+                0 => String::new(),
+                n => format!(" ({n} that differed from their upstream's checksums left out)"),
+            };
+            eprintln!("{digests} digests of {releases} releases{left_out}");
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Serve => {
             let Opened { pool, store, upstream, limits, pause, listen } = open(&cli.config).await?;

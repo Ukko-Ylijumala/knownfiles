@@ -54,6 +54,27 @@ pub enum Cmd {
         dir: PathBuf,
     },
 
+    /// Write the BLAKE3 digest of every content the releases hold, ascending, a digest a
+    /// line between a header and a count: what an allowlist of known files is built from.
+    /// A release that differed from its upstream's checksums is left out
+    Digests {
+        /// Write to FILE, whole or not at all, instead of standard output
+        #[arg(short, long, value_name = "FILE")]
+        out: Option<PathBuf>,
+
+        /// Only the releases of this ecosystem; repeatable
+        #[arg(long, value_name = "ECOSYSTEM")]
+        ecosystem: Vec<Ecosystem>,
+
+        /// Only the releases of this kind; repeatable
+        #[arg(long, value_name = "KIND")]
+        kind: Vec<Kind>,
+
+        /// Also the releases whose files differed from the checksums their upstream publishes
+        #[arg(long)]
+        with_differed: bool,
+    },
+
     /// Write a manifest (<archive>.manifest.json) beside each release archive: its files,
     /// their sizes and digests, readable without opening the archive
     Sidecar {

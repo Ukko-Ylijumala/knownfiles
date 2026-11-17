@@ -199,6 +199,10 @@ knownfiles -c /etc/knownfiles/config.yaml check
   raise the limit in the configuration, restart, and retry it.
 - `check` holds the releases that were never checked against their
   upstream's checksums; `check --again` also those that did not match.
+- `digests --out FILE` writes the BLAKE3 of every content the releases
+  hold, for the tool that builds an allowlist from it. Run `check`
+  first: a release that was never checked is exported, one that
+  differed is not.
 
 Back up the database (`pg_dump`) and the store together. The store's
 `archives/` holds every archive as it was fetched, so the contents and

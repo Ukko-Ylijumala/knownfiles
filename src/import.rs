@@ -172,30 +172,14 @@ pub async fn run(pool: &PgPool, store: Arc<dyn Store>, limits: Limits, dir: &Pat
 mod tests {
     use std::fs;
 
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-    use tar::{Builder, Header};
-
     use super::*;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip};
+    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip, tar_gz};
     use crate::db;
     use crate::store::DirStore;
 
     static SEL_KEYS: &str = "SELECT c.ecosystem::text, c.kind, c.slug, r.version, r.archive_root \
         FROM release r JOIN component c ON c.id = r.component_id \
         ORDER BY c.ecosystem, c.kind, c.slug, r.version";
-
-    /// A gzipped tar of `files` under the directory `top`.
-    fn tar_gz(top: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
-        for (path, data) in files {
-            let mut header = Header::new_gnu();
-            header.set_size(data.len() as u64);
-            header.set_mode(0o644);
-            tar.append_data(&mut header, format!("{top}/{path}"), *data).unwrap();
-        }
-        tar.into_inner().unwrap().finish().unwrap()
-    }
 
     #[test]
     fn a_section_is_named_as_its_directory() {

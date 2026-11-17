@@ -359,6 +359,18 @@ pub(crate) mod tests {
         tar.into_inner().unwrap().finish().unwrap()
     }
 
+    /// A gzipped tar of `files` under the directory `top`.
+    pub(crate) fn tar_gz(top: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+        for (path, data) in files {
+            let mut header = Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, format!("{top}/{path}"), *data).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
     fn entries(path: &Path) -> Vec<(String, EntryKind, Vec<u8>)> {
         let mut seen = Vec::new();
         let format: ArchiveFormat = ArchiveFormat::of_path(path).unwrap();
