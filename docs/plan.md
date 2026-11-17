@@ -277,6 +277,14 @@ re-derivable.
   failure waits one minute, then four times longer each time, and the
   fifth is the last (`failed`). Asking again for a release that is
   known in either way queues nothing.
+- **Trying again is the operator's word.** `knownfiles queue retry`
+  with a release makes its job due again, from its first attempt, if
+  it was given up on or found not published (a release asked for
+  before its archive was up); `queue retry --failed` does so for
+  every job that was given up on, which is what follows an upstream's
+  outage that outlasted the five attempts (about an hour and a half).
+  A running server's worker takes them up within its idle poll.
+  Nothing comes due again by itself: a client asking does not retry.
 - **`knownfiles ingest` without `--file`** fetches one release the
   same way, without the queue.
 - **The cross-check.** After a release is recorded, its files are
@@ -297,10 +305,26 @@ re-derivable.
   some twenty of them subsets, eleven with only readme or changelog
   text changed, five with unlisted files, ten with other contents.
   Six cores before 3.6 have no published checksums.
-- **Not built:** the per-archive limits above (only the archive's
-  size is capped, at 1 GiB), core's `.md5`/`.sha1` files for the zip
-  itself, and no identification of a fetched archive's contents
-  against its key beyond the leading directory.
+- **The limits per archive** (`src/archive.rs`, `ingest:` in the
+  configuration): its entries (100,000), what its files unpack to
+  together (2 GiB) and one of them does (256 MiB), and how many times
+  its own size it unpacks to (100, not held against an archive that
+  unpacks to 32 MiB or less). Several times the largest release in
+  the development database (25,409 entries, 245 MiB, a file of
+  22 MiB, a ratio of 9.6). The reading stops at the limit, counted on
+  what really comes out of the archive, not on what its headers say;
+  a tar is counted as a stream too, since an entry nobody reads is
+  inflated all the same. A fetched archive past a limit is given up
+  on at its first attempt (the same archive would be past it again),
+  with the limit as the job's error; raise the limit and `queue
+  retry` it. `ingest --file` and `import` are held to the same
+  limits, `sidecar` to none. Contents stored before the limit was met
+  stay in the store, named by nothing. A zip's directory is read
+  whole before its entries can be counted: the fetch's 1 GiB cap is
+  what bounds that.
+- **Not built:** core's `.md5`/`.sha1` files for the zip itself, and
+  no identification of a fetched archive's contents against its key
+  beyond the leading directory.
 
 ### The existing archive
 
@@ -467,7 +491,9 @@ the wire formats in the model crate's `bundle` and `lookup`):
 
 `config.yaml` (git-ignored already): the database URL, the store's
 root, the listen address, the ingest limits and delays. Tokens live in
-the database, hashed.
+the database, hashed. `config.example.yaml` spells every key out with
+its default, and `docs/deploy.md` has what a host running the service
+needs around it.
 
 ### Tests
 
@@ -505,6 +531,16 @@ the database, hashed.
   pending on the first run, and on the second, twenty polls of the
   queue later, verified in full, the themes too, with two planted
   files reported.
+- **After E** (built, 2026-11-17): what the five steps left loose.
+  Here: `queue retry`, the limits per archive, `docs/deploy.md`. In
+  wp-scanner: `--service-wait` (ask again for what the service is
+  still fetching), a run without a cache directory, `--refresh`, and
+  the hash mode (`--verify=hash`), which is the first use of the
+  digests a manifest carries. Tried together against a service on the
+  test database: a 7.1 install scanned with `--verify=hash --fetch
+  --service-wait 120` and no cache waited 28 seconds for five
+  releases the service fetched meanwhile, and reported a line
+  appended to `wp-includes/load.php` and a file added to a plugin.
 
 ## Sources
 
@@ -612,12 +648,15 @@ replaces the unverified notes in `ideas.md`.
 ## Open
 
 - TLS in front of the service or in it: built as in front (plain
-  HTTP on this host only), which can still change.
-- A job that was given up on stays `failed`: nothing asks for it
-  again, and there is no command to.
+  HTTP on this host only; `docs/deploy.md` has a proxy for it), which
+  can still change.
+- Whether a job that was given up on, or a release found not
+  published, should come due again by itself after a time. Built as
+  the operator's command only (`queue retry`).
 - Non-UTF-8 archive paths: left out with a warning, as proposed, or
   kept.
 - How Joomla archive paths map to install paths (see "Sources");
   after phase 1.
 - The bundle answer is as wp-scanner reads it since step E. It asks
-  for format 1 and keeps neither the revision nor the verdict.
+  for format 1 and keeps neither the revision nor the verdict; its
+  hash mode compares by SHA-256 and MD5, which format 1 carries.

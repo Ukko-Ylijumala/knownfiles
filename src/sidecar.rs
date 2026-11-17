@@ -22,7 +22,7 @@ use knownfiles_model::sidecar::{
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
-use crate::archive::{self, ArchiveFormat, EntryKind};
+use crate::archive::{self, ArchiveFormat, EntryKind, Limits};
 use crate::hash::{self, Sums, Wanted};
 
 /// What became of one archive.
@@ -66,7 +66,7 @@ pub fn scan(path: &Path, format: ArchiveFormat) -> Result<ArchiveManifest> {
     };
     let whole: Sums = hash::sums(&mut BufReader::new(File::open(path)?), Wanted::Archive)?;
     let (mut files, mut links, mut other) = (Vec::new(), Vec::new(), Vec::new());
-    archive::walk(path, format, &mut |entry, reader| {
+    archive::walk(path, format, &Limits::NONE, &mut |entry, reader| {
         let path = EntryPath::from_bytes(&entry.path);
         let link = |kind: LinkKind, target: &[u8]| LinkRecord {
             path: path.clone(),

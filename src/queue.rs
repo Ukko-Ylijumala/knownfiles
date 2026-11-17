@@ -5,7 +5,9 @@ The queue: the releases that have been asked for, each once, and what
 became of asking. A job is pending until a worker takes it; a release
 that was read is done, one the upstream does not have is unpublished
 and stays so (the negative cache), and one that keeps failing is tried
-again later and later, and given up on after a number of attempts.
+again later and later, and given up on after a number of attempts, or
+at once where trying again would change nothing. What was given up on
+or not published is due again only when it is told to be ([retry]).
 Workers take jobs with `FOR UPDATE SKIP LOCKED`, so several can run. A
 job a worker died with comes due again by itself.
 */
@@ -27,6 +29,9 @@ static INS_ASK: &str = include_str!("../sql/queue/ask.sql");
 static UPD_TAKE: &str = include_str!("../sql/queue/take.sql");
 static UPD_FINISH: &str = include_str!("../sql/queue/finish.sql");
 static SEL_LIST: &str = include_str!("../sql/queue/list.sql");
+static UPD_RETRY: &str = include_str!("../sql/queue/retry.sql");
+static UPD_RETRY_FAILED: &str = "UPDATE fetch_job \
+    SET state = 'pending', attempts = 0, next_try = now(), last_error = NULL WHERE state = 'failed'";
 static SEL_COUNTS: &str = "SELECT state::text, count(*) FROM fetch_job GROUP BY state ORDER BY state";
 
 /// A row of the listing: the key's parts, the state, the attempts, the last error.
@@ -120,6 +125,40 @@ pub async fn fail(pool: &PgPool, job: &Job, error: &str) -> Result<State> {
     Ok(state)
 }
 
+/// A held job failed with `error` in a way another attempt would not change: given up on at once.
+pub async fn give_up(pool: &PgPool, job: &Job, error: &str) -> Result<()> {
+    sqlx::query(UPD_FINISH)
+        .bind(job.id)
+        .bind(State::Failed.to_string())
+        .bind(error)
+        .bind(0.0_f64)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/**
+Make the job of `key` due again, from its first attempt, if it was
+given up on or its release was not published; `false` if it has no
+such job.
+*/
+pub async fn retry(pool: &PgPool, key: &ReleaseKey) -> Result<bool> {
+    let retried = sqlx::query(UPD_RETRY)
+        .bind(key.ecosystem().to_string())
+        .bind(key.kind().to_string())
+        .bind(key.slug())
+        .bind(key.version())
+        .bind(key.variant())
+        .execute(pool)
+        .await?;
+    Ok(retried.rows_affected() > 0)
+}
+
+/// Make every job that was given up on due again, from its first attempt. How many there were.
+pub async fn retry_failed(pool: &PgPool) -> Result<u64> {
+    Ok(sqlx::query(UPD_RETRY_FAILED).execute(pool).await?.rows_affected())
+}
+
 /// The jobs that are not done.
 pub async fn list(pool: &PgPool) -> Result<Vec<Listed>> {
     let rows: Vec<ListedRow> = sqlx::query_as(SEL_LIST).fetch_all(pool).await?;
@@ -188,5 +227,24 @@ mod tests {
         assert_eq!(shown, [("b", State::Unpublished, None), ("c", State::Failed, Some("timed out"))]);
         let counts: Vec<(String, i64)> = counts(&pool).await.unwrap();
         assert_eq!(counts.len(), 3);
+
+        // told to, what was given up on or not published is due again, from its first attempt
+        assert!(retry(&pool, &key("b")).await.unwrap());
+        assert!(retry(&pool, &key("c")).await.unwrap());
+        assert!(!retry(&pool, &key("b")).await.unwrap(), "pending already");
+        assert!(!retry(&pool, &key("a")).await.unwrap(), "done");
+        assert!(!retry(&pool, &key("never-asked")).await.unwrap());
+        let again: Vec<Job> = take(&pool, 5).await.unwrap();
+        let taken: Vec<(&str, i32)> = again.iter().map(|j| (j.key.slug(), j.attempts)).collect();
+        assert_eq!(taken, [("b", 1), ("c", 1)]);
+        // given up on at once, and every such job is due again together
+        give_up(&pool, &again[0], "too large").await.unwrap();
+        give_up(&pool, &again[1], "too large").await.unwrap();
+        let listed: Vec<Listed> = list(&pool).await.unwrap();
+        assert!(listed.iter().all(|l| l.state == State::Failed && l.last_error.as_deref() == Some("too large")));
+        assert_eq!(retry_failed(&pool).await.unwrap(), 2);
+        assert_eq!(retry_failed(&pool).await.unwrap(), 0);
+        let listed: Vec<Listed> = list(&pool).await.unwrap();
+        assert!(listed.iter().all(|l| (l.state, l.attempts, &l.last_error) == (State::Pending, 0, &None)));
     }
 }

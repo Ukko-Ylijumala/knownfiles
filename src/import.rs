@@ -24,7 +24,7 @@ use strum::{Display, EnumString};
 use tokio::task;
 use walkdir::WalkDir;
 
-use crate::archive::ArchiveFormat;
+use crate::archive::{ArchiveFormat, Limits};
 use crate::hash::Sums;
 use crate::identify::identify;
 use crate::ingest::{self, Contents, Outcome, Recorded};
@@ -106,6 +106,7 @@ fn find(dir: &Path) -> Result<Vec<Found>> {
 async fn one(
     pool: &PgPool,
     store: Arc<dyn Store>,
+    limits: Limits,
     found: Found,
 ) -> Result<Option<(Recorded, ReleaseKey)>> {
     let Found { path, format, section } = found;
@@ -120,7 +121,7 @@ async fn one(
         return Ok(None);
     }
     let (contents, key) = task::spawn_blocking(move || -> Result<(Contents, ReleaseKey)> {
-        let contents: Contents = ingest::read(&path, format, whole, store.as_ref())?;
+        let contents: Contents = ingest::read(&path, format, whole, store.as_ref(), &limits)?;
         let hint: Option<(Ecosystem, Kind)> = section.map(Section::expects);
         let key: ReleaseKey = identify(&contents, store.as_ref(), &stem, hint)?;
         Ok((contents, key))
@@ -135,8 +136,8 @@ async fn one(
     }
 }
 
-/// The command: every archive under `dir`, several at a time.
-pub async fn run(pool: &PgPool, store: Arc<dyn Store>, dir: &Path) -> Result<Totals> {
+/// The command: every archive under `dir`, several at a time, each held to `limits`.
+pub async fn run(pool: &PgPool, store: Arc<dyn Store>, limits: Limits, dir: &Path) -> Result<Totals> {
     let found: Vec<Found> = find(dir)?;
     let parallel: usize = thread::available_parallelism().map_or(MIN_PARALLEL, |n| n.get());
     let mut outcomes = stream::iter(found)
@@ -144,7 +145,7 @@ pub async fn run(pool: &PgPool, store: Arc<dyn Store>, dir: &Path) -> Result<Tot
             let store = Arc::clone(&store);
             async move {
                 let shown: String = found.path.display().to_string();
-                (shown, one(pool, store, found).await)
+                (shown, one(pool, store, limits, found).await)
             }
         })
         .buffer_unordered(parallel);
@@ -232,7 +233,7 @@ mod tests {
         put("elsewhere/thing.1.0.tar.gz", tar_gz("thing", &[("readme.txt", b"thing")]));
         put("wp-plugins/demo.1.0.zip.manifest.json", b"{}".to_vec());
 
-        let totals: Totals = run(&pool, Arc::clone(&store), &dir).await.unwrap();
+        let totals: Totals = run(&pool, Arc::clone(&store), Limits::NONE, &dir).await.unwrap();
         assert_eq!(totals, Totals { ingested: 5, kept: 0, failed: 4 });
         let keys: Vec<(String, String, String, String, String)> =
             sqlx::query_as(SEL_KEYS).fetch_all(&pool).await.unwrap();
@@ -250,7 +251,7 @@ mod tests {
             ]
         );
         // a second run reads nothing again
-        let again: Totals = run(&pool, store, &dir).await.unwrap();
+        let again: Totals = run(&pool, store, Limits::NONE, &dir).await.unwrap();
         assert_eq!(again, Totals { ingested: 0, kept: 5, failed: 4 });
     }
 }

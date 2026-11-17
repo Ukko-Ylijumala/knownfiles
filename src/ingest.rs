@@ -22,7 +22,7 @@ use sqlx::PgPool;
 use tempfile::SpooledTempFile;
 use tokio::task;
 
-use crate::archive::{self, ArchiveFormat, EntryKind};
+use crate::archive::{self, ArchiveFormat, EntryKind, Limits};
 use crate::hash::{self, Sums, Wanted};
 use crate::store::{Shelf, Store};
 
@@ -110,16 +110,24 @@ pub fn whole_sums(path: &Path) -> Result<Sums> {
 Read the archive at `path`, whose digests `whole` are, into `store`:
 the archive itself and every content the store lacks. Nothing is
 recorded yet. A path the archive has twice counts as its last entry,
-as unpacking it would leave it.
+as unpacking it would leave it. An archive past one of `limits` is not
+read to its end; the contents put in the store until then stay there,
+named by nothing.
 */
-pub fn read(path: &Path, format: ArchiveFormat, whole: Sums, store: &dyn Store) -> Result<Contents> {
+pub fn read(
+    path: &Path,
+    format: ArchiveFormat,
+    whole: Sums,
+    store: &dyn Store,
+    limits: &Limits,
+) -> Result<Contents> {
     let name: String = match path.file_name().and_then(|n| n.to_str()) {
         Some(name) => name.to_string(),
         None => bail!("the archive's name is not UTF-8"),
     };
     let mut files: BTreeMap<String, Sums> = BTreeMap::new();
     let mut skipped: Vec<String> = Vec::new();
-    archive::walk(path, format, &mut |entry, reader| {
+    archive::walk(path, format, limits, &mut |entry, reader| {
         let shown = || String::from_utf8_lossy(&entry.path).into_owned();
         let what: &str = match &entry.kind {
             EntryKind::Dir => return Ok(()),
@@ -296,6 +304,7 @@ pub async fn ingest_file(
     key: &ReleaseKey,
     source: Source,
     path: &Path,
+    limits: Limits,
 ) -> Result<(Outcome, Contents)> {
     let Some(format) = ArchiveFormat::of_path(path) else {
         bail!("{}: not an archive format that is read", path.display());
@@ -303,7 +312,7 @@ pub async fn ingest_file(
     let owned = path.to_path_buf();
     let contents: Contents = task::spawn_blocking(move || {
         let whole: Sums = whole_sums(&owned)?;
-        read(&owned, format, whole, store.as_ref())
+        read(&owned, format, whole, store.as_ref(), &limits)
     })
     .await??;
     let outcome: Outcome = record(pool, key, source, &contents).await?;
@@ -397,7 +406,7 @@ mod tests {
         let key = ReleaseKey::new(Ecosystem::Wordpress, Kind::Plugin, "demo", "1.0", "").unwrap();
         let ingest = |key: ReleaseKey, path: PathBuf| {
             let (pool, store) = (pool.clone(), Arc::clone(&store));
-            async move { ingest_file(&pool, store, &key, Source::Import, &path).await }
+            async move { ingest_file(&pool, store, &key, Source::Import, &path, Limits::NONE).await }
         };
 
         let (outcome, contents) = ingest(key.clone(), zip.clone()).await.unwrap();

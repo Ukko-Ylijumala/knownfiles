@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Mikko Tanner. All rights reserved.
 
 //! The configuration file: where the database is, where the store keeps its files,
-//! and how the upstreams are asked.
+//! how the upstreams are asked, and what an archive may hold.
 
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+
+use crate::archive::Limits;
 
 /// How the fetcher names itself to an upstream, unless the configuration says otherwise.
 const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -19,6 +21,17 @@ const WORDPRESS_DOWNLOADS: &str = "https://downloads.wordpress.org";
 const WORDPRESS_API: &str = "https://api.wordpress.org";
 /// Where the API listens unless told otherwise: this host only, for a proxy in front of it.
 const LISTEN_PORT: u16 = 8437;
+/**
+What an archive may hold unless told otherwise. Several times the
+largest release seen so far (25,409 entries, 245 MiB unpacked, a file
+of 22 MiB, 9.6 times its size), and far below what an archive made to
+exhaust its reader unpacks to.
+*/
+const MAX_ENTRIES: u64 = 100_000;
+const MAX_UNPACKED_MIB: u64 = 2048;
+const MAX_ENTRY_MIB: u64 = 256;
+const MAX_RATIO: u64 = 100;
+const MIB: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +40,8 @@ pub struct Config {
     pub store: StoreConfig,
     #[serde(default)]
     pub fetch: FetchConfig,
+    #[serde(default)]
+    pub ingest: IngestConfig,
     #[serde(default)]
     pub serve: ServeConfig,
 }
@@ -58,6 +73,20 @@ pub struct FetchConfig {
     pub wordpress_api: String,
 }
 
+/// What an archive may hold and still be read, fetched or local. Every key has a default.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct IngestConfig {
+    /// The most entries, of any kind.
+    pub max_entries: u64,
+    /// The most all its files unpack to, in MiB.
+    pub max_unpacked_mib: u64,
+    /// The most one file unpacks to, in MiB.
+    pub max_entry_mib: u64,
+    /// The most times its own size it unpacks to.
+    pub max_ratio: u64,
+}
+
 /// The API. Every key has a default.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -69,6 +98,29 @@ pub struct ServeConfig {
 impl Default for ServeConfig {
     fn default() -> Self {
         Self { listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LISTEN_PORT)) }
+    }
+}
+
+impl Default for IngestConfig {
+    fn default() -> Self {
+        Self {
+            max_entries: MAX_ENTRIES,
+            max_unpacked_mib: MAX_UNPACKED_MIB,
+            max_entry_mib: MAX_ENTRY_MIB,
+            max_ratio: MAX_RATIO,
+        }
+    }
+}
+
+impl IngestConfig {
+    /// The limits as a reading of an archive takes them.
+    pub fn limits(&self) -> Limits {
+        Limits {
+            entries: self.max_entries,
+            unpacked: self.max_unpacked_mib.saturating_mul(MIB),
+            entry: self.max_entry_mib.saturating_mul(MIB),
+            ratio: self.max_ratio,
+        }
     }
 }
 
@@ -109,7 +161,10 @@ mod tests {
         assert!(config.store.root.is_absolute());
         // the example spells the defaults out
         assert_eq!(config.fetch, FetchConfig::default());
+        assert_eq!(config.ingest, IngestConfig::default());
         assert_eq!(config.serve, ServeConfig::default());
+        let limits: Limits = config.ingest.limits();
+        assert_eq!((limits.entries, limits.unpacked, limits.entry, limits.ratio), (100_000, 1 << 31, 1 << 28, 100));
         let stray: String = format!("{EXAMPLE}\nlisten: 127.0.0.1:1\n");
         assert!(serde_yaml::from_str::<Config>(&stray).is_err());
     }

@@ -40,6 +40,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time;
 
+use crate::archive::Limits;
 use crate::store::Store;
 use crate::upstream::Upstream;
 use crate::{fetch, lookup, token};
@@ -287,12 +288,14 @@ pub async fn worker(
     pool: PgPool,
     store: Arc<dyn Store>,
     upstream: Upstream,
+    limits: Limits,
     pause: Duration,
     wake: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
-        let (wait, idle): (Duration, bool) = match fetch::next(&pool, Arc::clone(&store), &upstream).await {
+        let fetched = fetch::next(&pool, Arc::clone(&store), &upstream, limits).await;
+        let (wait, idle): (Duration, bool) = match fetched {
             Ok(Some(_)) => (pause, false),
             Ok(None) => (IDLE_POLL, true),
             Err(e) => {
@@ -315,6 +318,7 @@ pub async fn run(
     pool: PgPool,
     store: Arc<dyn Store>,
     upstream: Upstream,
+    limits: Limits,
     pause: Duration,
 ) -> Result<()> {
     let mut terminate = signal(SignalKind::terminate()).context("waiting for SIGTERM")?;
@@ -324,8 +328,8 @@ pub async fn run(
 
     let wake = Arc::new(Notify::new());
     let (stopper, stop) = watch::channel(false);
-    let mut working: JoinHandle<()> =
-        tokio::spawn(worker(pool.clone(), store, upstream.clone(), pause, Arc::clone(&wake), stop));
+    let working = worker(pool.clone(), store, upstream.clone(), limits, pause, Arc::clone(&wake), stop);
+    let mut working: JoinHandle<()> = tokio::spawn(working);
     let app = App { pool, upstream, wake };
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
@@ -432,6 +436,7 @@ mod tests {
             pool.clone(),
             Arc::clone(&store),
             upstream.clone(),
+            Limits::NONE,
             Duration::ZERO,
             Arc::clone(&wake),
             stop,
@@ -492,7 +497,9 @@ mod tests {
         let tar: PathBuf = scratch.0.join("demo.tar.gz");
         fs::write(&tar, sample_tar_gz()).unwrap();
         let (outcome, _) =
-            ingest::ingest_file(&pool, Arc::clone(&store), &key("1.5"), Source::Import, &tar).await.unwrap();
+            ingest::ingest_file(&pool, Arc::clone(&store), &key("1.5"), Source::Import, &tar, Limits::NONE)
+                .await
+                .unwrap();
         let Outcome::Ingested(recorded) = outcome else { panic!("{outcome:?}") };
         let imported: Answered = served.get(&plugin("1.5")).await;
         assert_eq!(header(&imported, &CHECKED_HEADER), "unchecked");
@@ -503,7 +510,9 @@ mod tests {
         assert!(promoted.starts_with("# knownfiles manifest 2 source=wordpress.org\n"), "{promoted}");
         // another archive under a name that matched does not displace the one that did
         let (outcome, _) =
-            ingest::ingest_file(&pool, Arc::clone(&store), &key("1.0"), Source::Import, &tar).await.unwrap();
+            ingest::ingest_file(&pool, Arc::clone(&store), &key("1.0"), Source::Import, &tar, Limits::NONE)
+                .await
+                .unwrap();
         assert!(matches!(outcome, Outcome::Ingested(second) if second.revision == 2), "{outcome:?}");
         let still: Answered = served.get(&plugin("1.0")).await;
         assert_eq!((header(&still, &REVISION_HEADER), header(&still, &CHECKED_HEADER)), ("1", "matched"));

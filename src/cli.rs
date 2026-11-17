@@ -104,6 +104,16 @@ pub enum QueueCmd {
     List,
     /// Fetch what is due, one release after another, and stop when nothing is
     Run,
+    /// Make due again what was given up on or found not published: one release, or
+    /// with --failed every job that was given up on
+    Retry {
+        #[command(flatten)]
+        release: Option<ReleaseArgs>,
+
+        /// Every job that was given up on
+        #[arg(long, conflicts_with = "ReleaseArgs")]
+        failed: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

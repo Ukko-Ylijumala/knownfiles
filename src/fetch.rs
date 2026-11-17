@@ -19,6 +19,7 @@ use knownfiles_model::{Ecosystem, ReleaseKey, Source};
 use sqlx::PgPool;
 use tokio::time;
 
+use crate::archive::{self, Limits};
 use crate::check::{self, Verdict};
 use crate::ingest::{self, Outcome};
 use crate::queue::{self, Job, State};
@@ -55,14 +56,15 @@ fn source_of(key: &ReleaseKey) -> Source {
 
 /**
 Fetch the release `key`, read it and check it. [None] if its upstream
-has no such release; an error if no upstream is known for it, or
-anything on the way fails. The archive is kept in the store, not where
-it was fetched to.
+has no such release; an error if no upstream is known for it, the
+archive is past one of `limits`, or anything else on the way fails.
+The archive is kept in the store, not where it was fetched to.
 */
 pub async fn release(
     pool: &PgPool,
     store: Arc<dyn Store>,
     upstream: &Upstream,
+    limits: Limits,
     key: &ReleaseKey,
 ) -> Result<Option<Fetched>> {
     let Some(url) = upstream.archive_url(key) else {
@@ -76,15 +78,21 @@ pub async fn release(
         return Ok(None);
     }
     drop(file);
-    let (outcome, contents) = ingest::ingest_file(pool, store, key, source_of(key), &path).await?;
+    let (outcome, contents) = ingest::ingest_file(pool, store, key, source_of(key), &path, limits).await?;
     let (Outcome::Ingested(recorded) | Outcome::Kept(recorded)) = outcome;
     let verdict: Verdict = check::release(pool, upstream, recorded.release_id, key).await?;
     Ok(Some(Fetched { outcome, verdict, skipped: contents.skipped }))
 }
 
 /// One job: fetched, and the queue told what became of it.
-async fn job(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream, job: &Job) -> Result<State> {
-    match release(pool, store, upstream, &job.key).await {
+async fn job(
+    pool: &PgPool,
+    store: Arc<dyn Store>,
+    upstream: &Upstream,
+    limits: Limits,
+    job: &Job,
+) -> Result<State> {
+    match release(pool, store, upstream, limits, &job.key).await {
         Ok(Some(fetched)) => {
             let Verdict { checked, note } = &fetched.verdict;
             let note: String = note.as_deref().map(|note| format!(": {note}")).unwrap_or_default();
@@ -97,6 +105,12 @@ async fn job(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream, job: &Jo
             queue::finish(pool, job, State::Unpublished).await?;
             Ok(State::Unpublished)
         }
+        // the same archive would be past the same limit the next time
+        Err(e) if archive::exceeded(&e).is_some() => {
+            queue::give_up(pool, job, &format!("{e:#}")).await?;
+            eprintln!("failed: {} (given up on): {e:#}", job.key);
+            Ok(State::Failed)
+        }
         Err(e) => {
             let state: State = queue::fail(pool, job, &format!("{e:#}")).await?;
             eprintln!("failed: {} (attempt {}, now {state}): {e:#}", job.key, job.attempts);
@@ -106,11 +120,16 @@ async fn job(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream, job: &Jo
 }
 
 /// The next job that is due, fetched: what became of it, or [None] when none is due.
-pub async fn next(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream) -> Result<Option<State>> {
+pub async fn next(
+    pool: &PgPool,
+    store: Arc<dyn Store>,
+    upstream: &Upstream,
+    limits: Limits,
+) -> Result<Option<State>> {
     let Some(taken) = queue::take(pool, TAKE).await?.into_iter().next() else {
         return Ok(None);
     };
-    job(pool, store, upstream, &taken).await.map(Some)
+    job(pool, store, upstream, limits, &taken).await.map(Some)
 }
 
 /// The worker: the queue's due jobs one after another, with `pause` between, until none is due.
@@ -118,10 +137,11 @@ pub async fn work(
     pool: &PgPool,
     store: Arc<dyn Store>,
     upstream: &Upstream,
+    limits: Limits,
     pause: Duration,
 ) -> Result<Totals> {
     let mut totals = Totals::default();
-    while let Some(state) = next(pool, Arc::clone(&store), upstream).await? {
+    while let Some(state) = next(pool, Arc::clone(&store), upstream, limits).await? {
         match state {
             State::Done => totals.done += 1,
             State::Unpublished => totals.unpublished += 1,
@@ -176,6 +196,7 @@ pub(crate) mod tests {
             ("/plugin-checksums/demo/1.1.json", Some(checksums(&[("demo.php", b"<?php\n"), ("new.php", b"")]))),
             ("/plugin/demo.1.2.zip", Some(sample_zip())),
             ("/plugin/demo.1.3.zip", None),
+            ("/plugin/demo.1.4.zip", Some(sample_zip())),
             ("/theme/demo.1.0.zip", Some(sample_zip())),
         ])
         .await;
@@ -186,7 +207,11 @@ pub(crate) mod tests {
         for version in ["1.0", "1.1", "1.2", "1.3", "9.9"] {
             queue::ask(&pool, &key(Kind::Plugin, "demo", version)).await.unwrap();
         }
-        let totals: Totals = work(&pool, Arc::clone(&store), &upstream, Duration::ZERO).await.unwrap();
+        let run = |limits: Limits| {
+            let (pool, store, upstream) = (pool.clone(), Arc::clone(&store), upstream.clone());
+            async move { work(&pool, store, &upstream, limits, Duration::ZERO).await.unwrap() }
+        };
+        let totals: Totals = run(Limits::NONE).await;
         assert_eq!(totals, Totals { done: 3, unpublished: 1, failed: 1 });
 
         let releases: Vec<(String, String, String, String, Option<String>)> =
@@ -215,18 +240,38 @@ pub(crate) mod tests {
             listed.iter().map(|l| (l.key.version(), l.state, l.attempts)).collect();
         assert_eq!(shown, [("1.3", State::Pending, 1), ("9.9", State::Unpublished, 1)]);
         assert!(listed[0].last_error.as_deref().unwrap().contains("500"));
-        let again: Totals = work(&pool, Arc::clone(&store), &upstream, Duration::ZERO).await.unwrap();
-        assert_eq!(again, Totals::default());
+        assert_eq!(run(Limits::NONE).await, Totals::default());
+
+        /*
+        An archive past a limit is given up on at its first attempt, and
+        records nothing. Told to be tried again, with the limit raised, it
+        is fetched.
+        */
+        queue::ask(&pool, &key(Kind::Plugin, "demo", "1.4")).await.unwrap();
+        let tight = Limits { entry: 13, ..Limits::NONE };
+        assert_eq!(run(tight).await, Totals { done: 0, unpublished: 0, failed: 1 });
+        let listed = queue::list(&pool).await.unwrap();
+        let given_up = listed.iter().find(|l| l.key.version() == "1.4").unwrap();
+        assert_eq!((given_up.state, given_up.attempts), (State::Failed, 1));
+        let why: &str = given_up.last_error.as_deref().unwrap();
+        assert!(why.contains("demo/demo.php") && why.contains("more than 13 bytes"), "{why}");
+        assert_eq!(run(Limits::NONE).await, Totals::default());
+        assert!(queue::retry(&pool, &key(Kind::Plugin, "demo", "1.4")).await.unwrap());
+        assert_eq!(run(Limits::NONE).await, Totals { done: 1, unpublished: 0, failed: 0 });
 
         // one release without the queue: a theme has an archive and no checksums to hold it against
-        let theme = release(&pool, Arc::clone(&store), &upstream, &key(Kind::Theme, "demo", "1.0")).await;
+        let one = |key: ReleaseKey| {
+            let (pool, store, upstream) = (pool.clone(), Arc::clone(&store), upstream.clone());
+            async move { release(&pool, store, &upstream, Limits::NONE, &key).await }
+        };
+        let theme = one(key(Kind::Theme, "demo", "1.0")).await;
         let theme: Fetched = theme.unwrap().unwrap();
         assert!(matches!(theme.outcome, Outcome::Ingested(_)));
         assert_eq!(theme.verdict.checked, Checked::Unchecked);
         assert_eq!(theme.skipped, ["demo/link: a symbolic link"]);
-        let ghost = release(&pool, Arc::clone(&store), &upstream, &key(Kind::Theme, "ghost", "1.0")).await;
+        let ghost = one(key(Kind::Theme, "ghost", "1.0")).await;
         assert_eq!(ghost.unwrap(), None);
         let package = ReleaseKey::new(Ecosystem::Composer, Kind::Package, "acme/demo", "1.0", "").unwrap();
-        assert!(release(&pool, store, &upstream, &package).await.is_err());
+        assert!(one(package).await.is_err());
     }
 }

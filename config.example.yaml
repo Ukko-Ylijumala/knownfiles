@@ -17,6 +17,17 @@ fetch:
   wordpress_downloads: https://downloads.wordpress.org
   wordpress_api: https://api.wordpress.org
 
+# what an archive may hold and still be read, fetched or local; every key is optional,
+# these are the defaults. A fetched archive past one is given up on at once
+ingest:
+  # entries of any kind
+  max_entries: 100000
+  # what all its files unpack to, and what one of them does, in MiB
+  max_unpacked_mib: 2048
+  max_entry_mib: 256
+  # how many times its own size it unpacks to (not held against one that unpacks to 32 MiB or less)
+  max_ratio: 100
+
 # the API; every key is optional, these are the defaults
 serve:
   # the address and port to listen on. Plain HTTP, so this host only: a reverse proxy

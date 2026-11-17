@@ -33,6 +33,7 @@ use knownfiles_model::{KeyError, ReleaseKey, Source};
 use sqlx::PgPool;
 use tokio::runtime::Runtime;
 
+use crate::archive::Limits;
 use crate::check::Verdict;
 use crate::cli::{Cli, Cmd, QueueCmd, ReleaseArgs, TokenCmd};
 use crate::config::Config;
@@ -51,6 +52,8 @@ struct Opened {
     pool: PgPool,
     store: Arc<dyn Store>,
     upstream: Upstream,
+    /// What an archive may hold.
+    limits: Limits,
     /// The pause between two requests to an upstream.
     pause: Duration,
     /// Where the API listens.
@@ -71,6 +74,7 @@ async fn open(path: &Path) -> Result<Opened> {
         pool,
         store: Arc::new(DirStore::open(&config.store.root)?),
         upstream: Upstream::new(&config.fetch)?,
+        limits: config.ingest.limits(),
         pause: Duration::from_secs(config.fetch.delay_seconds),
         listen: config.serve.listen,
     })
@@ -96,15 +100,15 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Ingest { release, file } => {
             let key: ReleaseKey = release.key()?;
-            let Opened { pool, store, upstream, .. } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, limits, .. } = open(&cli.config).await?;
             let (outcome, skipped) = match file {
                 Some(file) => {
                     let (outcome, contents) =
-                        ingest::ingest_file(&pool, store, &key, Source::Import, &file).await?;
+                        ingest::ingest_file(&pool, store, &key, Source::Import, &file, limits).await?;
                     (outcome, contents.skipped)
                 }
                 None => {
-                    let Some(fetched) = fetch::release(&pool, store, &upstream, &key).await? else {
+                    let Some(fetched) = fetch::release(&pool, store, &upstream, limits, &key).await? else {
                         bail!("{key}: the upstream has no such release");
                     };
                     let Verdict { checked, note } = fetched.verdict;
@@ -120,8 +124,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Import { dir } => {
-            let Opened { pool, store, .. } = open(&cli.config).await?;
-            let totals = import::run(&pool, store, &dir).await?;
+            let Opened { pool, store, limits, .. } = open(&cli.config).await?;
+            let totals = import::run(&pool, store, limits, &dir).await?;
             let import::Totals { ingested, kept, failed } = totals;
             eprintln!("{ingested} ingested, {kept} kept, {failed} failed");
             Ok(exit_of(failed))
@@ -147,11 +151,28 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Queue { cmd: QueueCmd::Run } => {
-            let Opened { pool, store, upstream, pause, .. } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, limits, pause, .. } = open(&cli.config).await?;
             let fetch::Totals { done, unpublished, failed } =
-                fetch::work(&pool, store, &upstream, pause).await?;
+                fetch::work(&pool, store, &upstream, limits, pause).await?;
             eprintln!("{done} fetched, {unpublished} not published, {failed} failed");
             Ok(exit_of(failed))
+        }
+        Cmd::Queue { cmd: QueueCmd::Retry { release: Some(release), .. } } => {
+            let key: ReleaseKey = release.key()?;
+            let Opened { pool, .. } = open(&cli.config).await?;
+            if !queue::retry(&pool, &key).await? {
+                bail!("{key}: has no job that was given up on or found not published");
+            }
+            println!("{key}: {}", queue::State::Pending);
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Queue { cmd: QueueCmd::Retry { release: None, failed } } => {
+            if !failed {
+                bail!("queue retry: name a release, or say --failed for every job that was given up on");
+            }
+            let Opened { pool, .. } = open(&cli.config).await?;
+            eprintln!("{} jobs are due again", queue::retry_failed(&pool).await?);
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Check { again } => {
             let Opened { pool, upstream, pause, .. } = open(&cli.config).await?;
@@ -164,8 +185,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(exit_of(failed))
         }
         Cmd::Serve => {
-            let Opened { pool, store, upstream, pause, listen } = open(&cli.config).await?;
-            serve::run(listen, pool, store, upstream, pause).await?;
+            let Opened { pool, store, upstream, limits, pause, listen } = open(&cli.config).await?;
+            serve::run(listen, pool, store, upstream, limits, pause).await?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Token { cmd: TokenCmd::Add { label } } => {
