@@ -16,3 +16,9 @@ fetch:
   delay_seconds: 2
   wordpress_downloads: https://downloads.wordpress.org
   wordpress_api: https://api.wordpress.org
+
+# the API; every key is optional, these are the defaults
+serve:
+  # the address and port to listen on. Plain HTTP, so this host only: a reverse proxy
+  # in front of it carries the TLS
+  listen: 127.0.0.1:8437

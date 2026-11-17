@@ -105,6 +105,14 @@ async fn job(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream, job: &Jo
     }
 }
 
+/// The next job that is due, fetched: what became of it, or [None] when none is due.
+pub async fn next(pool: &PgPool, store: Arc<dyn Store>, upstream: &Upstream) -> Result<Option<State>> {
+    let Some(taken) = queue::take(pool, TAKE).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    job(pool, store, upstream, &taken).await.map(Some)
+}
+
 /// The worker: the queue's due jobs one after another, with `pause` between, until none is due.
 pub async fn work(
     pool: &PgPool,
@@ -113,33 +121,27 @@ pub async fn work(
     pause: Duration,
 ) -> Result<Totals> {
     let mut totals = Totals::default();
-    loop {
-        let jobs: Vec<Job> = queue::take(pool, TAKE).await?;
-        if jobs.is_empty() {
-            return Ok(totals);
+    while let Some(state) = next(pool, Arc::clone(&store), upstream).await? {
+        match state {
+            State::Done => totals.done += 1,
+            State::Unpublished => totals.unpublished += 1,
+            _ => totals.failed += 1,
         }
-        for taken in &jobs {
-            match job(pool, Arc::clone(&store), upstream, taken).await? {
-                State::Done => totals.done += 1,
-                State::Unpublished => totals.unpublished += 1,
-                _ => totals.failed += 1,
-            }
-            time::sleep(pause).await;
-        }
+        time::sleep(pause).await;
     }
+    Ok(totals)
 }
 
 /* ===== tests ===== */
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
 
-    use knownfiles_model::Kind;
+    use knownfiles_model::{Checked, Kind};
 
     use super::*;
     use crate::archive::tests::{Scratch, sample_zip};
-    use crate::check::Checked;
     use crate::db;
     use crate::hash::{self, Sums, Wanted};
     use crate::store::DirStore;
@@ -149,7 +151,7 @@ mod tests {
         FROM release r ORDER BY r.version";
 
     /// A plugin's checksum list of `files`: path and content.
-    fn checksums(files: &[(&str, &[u8])]) -> Vec<u8> {
+    pub(crate) fn checksums(files: &[(&str, &[u8])]) -> Vec<u8> {
         let entries: Vec<String> = files
             .iter()
             .map(|(path, content)| {

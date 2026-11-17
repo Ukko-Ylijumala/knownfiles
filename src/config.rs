@@ -4,6 +4,7 @@
 //! and how the upstreams are asked.
 
 use std::fs;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -16,6 +17,8 @@ const DELAY_SECONDS: u64 = 2;
 /// wordpress.org's hosts: the archives and published plugin checksums, and the API.
 const WORDPRESS_DOWNLOADS: &str = "https://downloads.wordpress.org";
 const WORDPRESS_API: &str = "https://api.wordpress.org";
+/// Where the API listens unless told otherwise: this host only, for a proxy in front of it.
+const LISTEN_PORT: u16 = 8437;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +27,8 @@ pub struct Config {
     pub store: StoreConfig,
     #[serde(default)]
     pub fetch: FetchConfig,
+    #[serde(default)]
+    pub serve: ServeConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -51,6 +56,20 @@ pub struct FetchConfig {
     /// The base URLs of wordpress.org's hosts, for a mirror or a test.
     pub wordpress_downloads: String,
     pub wordpress_api: String,
+}
+
+/// The API. Every key has a default.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ServeConfig {
+    /// The address and port the API listens on. Plain HTTP: TLS is a proxy's in front of it.
+    pub listen: SocketAddr,
+}
+
+impl Default for ServeConfig {
+    fn default() -> Self {
+        Self { listen: SocketAddr::from((Ipv4Addr::LOCALHOST, LISTEN_PORT)) }
+    }
 }
 
 impl Default for FetchConfig {
@@ -90,6 +109,7 @@ mod tests {
         assert!(config.store.root.is_absolute());
         // the example spells the defaults out
         assert_eq!(config.fetch, FetchConfig::default());
+        assert_eq!(config.serve, ServeConfig::default());
         let stray: String = format!("{EXAMPLE}\nlisten: 127.0.0.1:1\n");
         assert!(serde_yaml::from_str::<Config>(&stray).is_err());
     }

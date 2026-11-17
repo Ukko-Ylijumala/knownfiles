@@ -50,6 +50,8 @@ zstd = "0.14"
 tempfile = "3"
 serde_yaml = "0.9"
 futures-util = "0.3"
+# an API token's random bytes
+getrandom = "0.4"
 
 [dependencies.serde]
 workspace = true
@@ -68,7 +70,13 @@ path = "model"
 
 [dependencies.tokio]
 version = "1"
-features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"]
+features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"]
+
+# the API; HTTP/1 behind whatever terminates TLS in front of it
+[dependencies.axum]
+version = "0.8"
+default-features = false
+features = ["http1", "tokio", "json", "query", "original-uri"]
 
 # fetching from the upstreams: TLS in the binary, which the scanners must do without
 [dependencies.reqwest]

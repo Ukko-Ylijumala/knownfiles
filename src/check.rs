@@ -13,9 +13,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Result;
-use knownfiles_model::ReleaseKey;
+use knownfiles_model::{Checked, ReleaseKey};
 use sqlx::PgPool;
-use strum::{Display, EnumString};
 use tokio::time;
 
 use crate::upstream::{Published, Upstream};
@@ -28,26 +27,6 @@ static SEL_UNCHECKED: &str = include_str!("../sql/check/unchecked.sql");
 static SEL_UNSETTLED: &str = include_str!("../sql/check/unsettled.sql");
 static UPD_CHECKED: &str =
     "UPDATE release SET checked = $2, check_note = $3, checked_at = now() WHERE id = $1";
-
-/// A release against its upstream's checksums, as `release.checked` has it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
-#[strum(serialize_all = "snake_case")]
-pub enum Checked {
-    /// Not held against anything yet, or nothing publishes checksums for its kind.
-    Unchecked,
-    /// The same files with the same contents.
-    Matched,
-    /**
-    Every file it has is as listed, but the upstream lists files it
-    does not have: a published list made from more than went into the
-    archive. Nothing in it is other than the upstream says.
-    */
-    Subset,
-    /// A content is not one listed for its path, or a file is not listed at all.
-    Differed,
-    /// The upstream publishes checksums for its kind, but none for this release.
-    Unpublished,
-}
 
 /// The outcome of one comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,11 +13,15 @@ mod hash;
 mod identify;
 mod import;
 mod ingest;
+mod lookup;
 mod queue;
+mod serve;
 mod sidecar;
 mod store;
+mod token;
 mod upstream;
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -30,7 +34,7 @@ use sqlx::PgPool;
 use tokio::runtime::Runtime;
 
 use crate::check::Verdict;
-use crate::cli::{Cli, Cmd, QueueCmd, ReleaseArgs};
+use crate::cli::{Cli, Cmd, QueueCmd, ReleaseArgs, TokenCmd};
 use crate::config::Config;
 use crate::ingest::Outcome;
 use crate::sidecar::Layout;
@@ -49,6 +53,8 @@ struct Opened {
     upstream: Upstream,
     /// The pause between two requests to an upstream.
     pause: Duration,
+    /// Where the API listens.
+    listen: SocketAddr,
 }
 
 impl ReleaseArgs {
@@ -66,6 +72,7 @@ async fn open(path: &Path) -> Result<Opened> {
         store: Arc::new(DirStore::open(&config.store.root)?),
         upstream: Upstream::new(&config.fetch)?,
         pause: Duration::from_secs(config.fetch.delay_seconds),
+        listen: config.serve.listen,
     })
 }
 
@@ -140,7 +147,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Queue { cmd: QueueCmd::Run } => {
-            let Opened { pool, store, upstream, pause } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, pause, .. } = open(&cli.config).await?;
             let fetch::Totals { done, unpublished, failed } =
                 fetch::work(&pool, store, &upstream, pause).await?;
             eprintln!("{done} fetched, {unpublished} not published, {failed} failed");
@@ -156,8 +163,44 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             );
             Ok(exit_of(failed))
         }
-        // The rest is not built yet: docs/plan.md has the order of work.
-        other => bail!("{other:?}: not implemented yet"),
+        Cmd::Serve => {
+            let Opened { pool, store, upstream, pause, listen } = open(&cli.config).await?;
+            serve::run(listen, pool, store, upstream, pause).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Token { cmd: TokenCmd::Add { label } } => {
+            let Opened { pool, .. } = open(&cli.config).await?;
+            let token: String = token::add(&pool, &label).await?;
+            eprintln!("the token of {label}, shown this once:");
+            println!("{token}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Token { cmd: TokenCmd::List } => {
+            let Opened { pool, .. } = open(&cli.config).await?;
+            let listed: Vec<token::Listed> = token::list(&pool).await?;
+            for token::Listed { label, created, last_used, revoked } in &listed {
+                let used: String = match last_used {
+                    Some(at) => format!("last used {at}"),
+                    None => "never used".to_string(),
+                };
+                let revoked: String = revoked.as_ref().map(|at| format!(", revoked {at}")).unwrap_or_default();
+                println!("{label}: made {created}, {used}{revoked}");
+            }
+            if listed.is_empty() {
+                eprintln!("no token has been made");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Token { cmd: TokenCmd::Revoke { label } } => {
+            let Opened { pool, .. } = open(&cli.config).await?;
+            if !token::revoke(&pool, &label).await? {
+                bail!("{label}: has no token in use");
+            }
+            eprintln!("{label}: its token is revoked");
+            Ok(ExitCode::SUCCESS)
+        }
+        // the one command that needs no database is run before this
+        Cmd::Sidecar { .. } => bail!("sidecar: not a command of the database"),
     }
 }
 

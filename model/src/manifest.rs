@@ -103,6 +103,15 @@ pub enum ManifestError {
 }
 
 impl Format {
+    /// The format a request names by its number, `1` or `2`.
+    pub fn of_number(number: u8) -> Option<Self> {
+        match number {
+            1 => Some(Format::V1),
+            2 => Some(Format::V2),
+            _ => None,
+        }
+    }
+
     fn header(self) -> &'static str {
         match self {
             Format::V1 => HEADER_V1,

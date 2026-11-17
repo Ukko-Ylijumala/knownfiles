@@ -3,7 +3,7 @@
 Phase 1: the first end-to-end slice. `ideas.md` holds the background
 and the wider list of ideas; this document is what is agreed for the
 start, and a sketch of the rest of phase 1 that is still to be scoped.
-Steps A to C of the order of work are built; D and E are not.
+Steps A to D of the order of work are built; E is not.
 
 ## Agreed (2026-11-15)
 
@@ -155,7 +155,10 @@ differs from the sketch above in this:
 - It holds `blob`, `component`, `release`, `path` and `release_file`
   only. `fetch_job` came with step C (`migrations/0002_fetch.sql`,
   as sketched, with an index on the jobs that are due); `api_token`
-  comes with step D, so it can still change.
+  came with step D (`migrations/0003_tokens.sql`): as sketched, with
+  `last_used_at` besides, and a label unique among the tokens in use
+  only, so a revoked token stays as its record and its label can be
+  given a new one.
 - The second migration also gives `release` the verdict of the
   cross-check: `checked` (`unchecked`, `matched`, `subset`,
   `differed`, `unpublished`), `check_note` and `checked_at`.
@@ -394,6 +397,72 @@ do in-process.
   64-digit lookup tries both columns unless `?algo=` names one.
 - **`GET /v1/health`**: no token.
 
+**As built** (step D: `src/serve.rs`, `src/lookup.rs`, `src/token.rs`;
+the wire formats in the model crate's `bundle` and `lookup`):
+
+- **`knownfiles serve`** listens on `serve.listen` (default
+  `127.0.0.1:8437`), plain HTTP: TLS is a reverse proxy's in front of
+  it. One line per request goes to standard error: the client's label,
+  the request, the status, the time. SIGTERM or SIGINT stops it; the
+  worker ends the job it holds first, within twenty seconds.
+- **Tokens.** `knownfiles token add LABEL` prints a token once
+  (`kf_` and 64 hex digits); the database keeps its SHA-256. `token
+  list` shows every label with when it was made, last used (noted at
+  most once a minute) and revoked; `token revoke LABEL` ends it. A
+  request carries it as `Authorization: Bearer`, and gets a 401
+  without one in use.
+- **`GET /v1/manifest?ecosystem=&kind=&slug=&version=[&variant=][&format=]`**:
+  the key as query parameters, as "Sources" found it has to be. `200`
+  with the manifest (format 2 unless `format=1`), and the headers
+  `X-Knownfiles-Revision` and `X-Knownfiles-Checked`. Otherwise the
+  body is one word: `202 pending` (queued by this very request, or
+  being fetched), `404 unpublished` (the upstream has no such
+  release), `404 unknown` (not here, and no upstream to ask), `502
+  failed` (fetching was given up on). A key that is none is a `400`.
+- **Which revision is served.** Of the archives seen under one name,
+  the one that stands best against the upstream's checksums (matched,
+  then subset, then unchecked or without published checksums, then
+  differed), and of equals the newest. So a refetched release
+  replaces the stale import it differed from, and a doubtful archive
+  imported later does not displace one that matched.
+- **The source a manifest names.** A WordPress release that matched
+  (or is a subset) is served as `source=wordpress.org` even if its
+  archive was imported: that is the promotion "The existing archive"
+  speaks of, done where the manifest is written, not in the database.
+- **`POST /v1/manifests[?format=]`**: the body is a key's line per
+  release (`ReleaseKey::to_line`, the variant as an optional fifth
+  field), 5,000 at most. The answer is a text stream:
+
+  ```
+  # knownfiles bundle 1
+  release<TAB>status<TAB>lines<TAB>revision<TAB>verdict<TAB>the key's fields
+  ...that many lines: the manifest, its header first...
+  end<TAB>the number of releases
+  ```
+
+  in the order asked, status one of `found`, `pending`, `unpublished`,
+  `unknown`, `failed`; revision and verdict are `-` unless found. The
+  last line is how a reader knows the answer was not cut short. The
+  model crate writes and parses both sides (`bundle::request`,
+  `bundle::parse`). Not built: the column for the digest of a manifest
+  the caller already holds.
+- **`GET /v1/digest/{hex}[?algo=][&limit=]`**: JSON, `Lookup` in the
+  model crate: the contents the digest names (a list: an MD5 may name
+  two, and 64 digits are looked up as SHA-256 and as BLAKE3 unless
+  `algo` says which), each with its three digests, its size, how many
+  files of releases are it, and the first `limit` of them (100 unless
+  given, 1,000 at most) with key, revision, source, verdict and path.
+  `404` with an empty list for a digest that is not known.
+- **The worker** runs inside `serve`: woken when a request queues
+  something, and looking every thirty seconds besides, for retries
+  coming due. The pause between fetches is `fetch.delay_seconds`, as
+  for `queue run`.
+- **Tried on the development database** (2026-11-17, 750 releases): a
+  1,964-file plugin manifest in 50 ms, a bundle of three releases
+  (637 KB) in 47 ms, a digest in 5 to 20 ms; a core that was not there
+  (6.4.3) was queued by the request, fetched and served matched a few
+  seconds later.
+
 ### Configuration
 
 `config.yaml` (git-ignored already): the database URL, the store's
@@ -425,7 +494,8 @@ the database, hashed.
   renamed to the expected shape and went in on the second run).
 - **C** (built): fetching from wordpress.org, the checksum
   cross-check, the job queue and the worker.
-- **D**: `serve`: tokens, the manifest endpoints, the digest lookup.
+- **D** (built): `serve`: tokens, the manifest endpoints, the digest
+  lookup, the worker running beside them.
 - **E**: wp-scanner's side: `--fetch` against the service. In that
   repository.
 
@@ -534,10 +604,13 @@ replaces the unverified notes in `ideas.md`.
 
 ## Open
 
-- TLS in front of the service or in it.
+- TLS in front of the service or in it: built as in front (plain
+  HTTP on this host only), which can still change.
+- A job that was given up on stays `failed`: nothing asks for it
+  again, and there is no command to.
 - Non-UTF-8 archive paths: left out with a warning, as proposed, or
   kept.
 - How Joomla archive paths map to install paths (see "Sources");
   after phase 1.
-- What the bundle answer looks like exactly; wp-scanner is its first
-  reader, so it is settled with step E in mind.
+- The bundle answer is built (see "API"), but wp-scanner is its
+  first reader: step E may still change it.
