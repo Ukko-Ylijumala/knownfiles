@@ -157,8 +157,8 @@ differs from the sketch above in this:
   as sketched, with an index on the jobs that are due); `api_token`
   comes with step D, so it can still change.
 - The second migration also gives `release` the verdict of the
-  cross-check: `checked` (`unchecked`, `matched`, `differed`,
-  `unpublished`), `check_note` and `checked_at`.
+  cross-check: `checked` (`unchecked`, `matched`, `subset`,
+  `differed`, `unpublished`), `check_note` and `checked_at`.
 - `release` records the archive it was read from: `archive_name`,
   `archive_format`, the digests upstreams publish (`archive_sha256`,
   `archive_sha1`, `archive_md5`) beside `archive_blake3`, and
@@ -284,7 +284,16 @@ re-derivable.
   The note names how many differ, are missing and are not listed,
   with a few paths of each. Themes have no published checksums and
   stay `unchecked`. `knownfiles check` does the same for every
-  unchecked release, which is how the imported ones are settled.
+  unchecked release, which is how the imported ones are settled;
+  `--again` also takes those that did not match.
+- **A subset is not a difference.** A release whose every file is as
+  listed, but which lacks files the upstream lists, is `subset`:
+  wordpress.org's lists are often made from more than the zip holds
+  (build and CI files, sources). Of the 513 imported WordPress
+  releases, 460 matched on 2026-11-17 and 47 plugin releases did not:
+  some twenty of them subsets, eleven with only readme or changelog
+  text changed, five with unlisted files, ten with other contents.
+  Six cores before 3.6 have no published checksums.
 - **Not built:** the per-archive limits above (only the archive's
   size is capped, at 1 GiB), core's `.md5`/`.sha1` files for the zip
   itself, and no identification of a fetched archive's contents

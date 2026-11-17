@@ -41,7 +41,11 @@ pub enum Cmd {
     },
 
     /// Hold every unchecked release against the checksums its upstream publishes
-    Check,
+    Check {
+        /// Also the releases that did not match when they were checked
+        #[arg(long)]
+        again: bool,
+    },
 
     /// Read a directory of release archives into the database and the store: DIR's
     /// subdirectories wp-core, wp-plugins, wp-themes, composer, drupal and apps

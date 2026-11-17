@@ -146,11 +146,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             eprintln!("{done} fetched, {unpublished} not published, {failed} failed");
             Ok(exit_of(failed))
         }
-        Cmd::Check => {
+        Cmd::Check { again } => {
             let Opened { pool, upstream, pause, .. } = open(&cli.config).await?;
-            let check::Totals { matched, differed, unpublished, failed } =
-                check::run(&pool, &upstream, pause).await?;
-            eprintln!("{matched} matched, {differed} differed, {unpublished} without checksums, {failed} failed");
+            let check::Totals { matched, subset, differed, unpublished, failed } =
+                check::run(&pool, &upstream, pause, again).await?;
+            eprintln!(
+                "{matched} matched, {subset} a subset, {differed} differed, \
+                 {unpublished} without checksums, {failed} failed"
+            );
             Ok(exit_of(failed))
         }
         // The rest is not built yet: docs/plan.md has the order of work.

@@ -25,6 +25,7 @@ const NOTE_PATHS: usize = 5;
 
 static SEL_RELEASE_FILES: &str = include_str!("../sql/check/release_files.sql");
 static SEL_UNCHECKED: &str = include_str!("../sql/check/unchecked.sql");
+static SEL_UNSETTLED: &str = include_str!("../sql/check/unsettled.sql");
 static UPD_CHECKED: &str =
     "UPDATE release SET checked = $2, check_note = $3, checked_at = now() WHERE id = $1";
 
@@ -36,6 +37,13 @@ pub enum Checked {
     Unchecked,
     /// The same files with the same contents.
     Matched,
+    /**
+    Every file it has is as listed, but the upstream lists files it
+    does not have: a published list made from more than went into the
+    archive. Nothing in it is other than the upstream says.
+    */
+    Subset,
+    /// A content is not one listed for its path, or a file is not listed at all.
     Differed,
     /// The upstream publishes checksums for its kind, but none for this release.
     Unpublished,
@@ -53,6 +61,7 @@ pub struct Verdict {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
     pub matched: usize,
+    pub subset: usize,
     pub differed: usize,
     pub unpublished: usize,
     pub failed: usize,
@@ -72,7 +81,8 @@ fn part(what: &str, paths: &[&str]) -> Option<String> {
 Compare a release's files (`ours`: path to MD5 and SHA-256) with what
 is published. It matches only if both have the same paths and every
 content is one of those listed for its path: a file the upstream does
-not list is as much a difference as one whose content is another.
+not list is as much a difference as one whose content is another. A
+release that only lacks listed files is a subset, not a difference.
 */
 pub fn compare(ours: &BTreeMap<String, (String, String)>, published: &Published) -> Verdict {
     let (mut differ, mut missing): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
@@ -95,10 +105,12 @@ pub fn compare(ours: &BTreeMap<String, (String, String)>, published: &Published)
             .into_iter()
             .flatten()
             .collect();
-    match parts.is_empty() {
-        true => Verdict { checked: Checked::Matched, note: None },
-        false => Verdict { checked: Checked::Differed, note: Some(parts.join("; ")) },
-    }
+    let checked: Checked = match (differ.is_empty() && extra.is_empty(), missing.is_empty()) {
+        (true, true) => return Verdict { checked: Checked::Matched, note: None },
+        (true, false) => Checked::Subset,
+        (false, _) => Checked::Differed,
+    };
+    Verdict { checked, note: Some(parts.join("; ")) }
 }
 
 /**
@@ -134,10 +146,15 @@ pub async fn release(
     Ok(verdict)
 }
 
-/// The `check` command: every unchecked release whose upstream publishes checksums, one at a time.
-pub async fn run(pool: &PgPool, upstream: &Upstream, pause: Duration) -> Result<Totals> {
+/**
+The `check` command: every unchecked release whose upstream publishes
+checksums, one at a time; with `again`, also those that did not match
+when they were checked.
+*/
+pub async fn run(pool: &PgPool, upstream: &Upstream, pause: Duration, again: bool) -> Result<Totals> {
+    let select: &str = if again { SEL_UNSETTLED } else { SEL_UNCHECKED };
     let unchecked: Vec<(i64, String, String, String, String, String)> =
-        sqlx::query_as(SEL_UNCHECKED).fetch_all(pool).await?;
+        sqlx::query_as(select).fetch_all(pool).await?;
     let mut totals = Totals::default();
     for (release_id, ecosystem, kind, slug, version, variant) in unchecked {
         let key = ReleaseKey::new(ecosystem.parse()?, kind.parse()?, &slug, &version, &variant)?;
@@ -148,6 +165,7 @@ pub async fn run(pool: &PgPool, upstream: &Upstream, pause: Duration) -> Result<
             Ok(Verdict { checked, note }) => {
                 match checked {
                     Checked::Matched => totals.matched += 1,
+                    Checked::Subset => totals.subset += 1,
                     Checked::Differed => totals.differed += 1,
                     Checked::Unpublished | Checked::Unchecked => totals.unpublished += 1,
                 }
@@ -201,6 +219,11 @@ mod tests {
             verdict.note.as_deref(),
             Some("2 differ (a.php, b/c.php); 1 are missing (d.php); 1 are not listed (x.php)")
         );
+        // lacking listed files alone is no difference in what is there
+        let more = published(&[("a.php", &["m1"], &[]), ("b/c.php", &["m2"], &[]), ("ci/x.json", &["m3"], &[])]);
+        let verdict = compare(&release, &more);
+        assert_eq!(verdict.checked, Checked::Subset);
+        assert_eq!(verdict.note.as_deref(), Some("1 are missing (ci/x.json)"));
         // a long list is cut
         let many: Vec<String> = (0..9).map(|n| format!("f{n}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
