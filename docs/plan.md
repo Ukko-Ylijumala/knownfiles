@@ -3,7 +3,7 @@
 Phase 1: the first end-to-end slice. `ideas.md` holds the background
 and the wider list of ideas; this document is what is agreed for the
 start, and a sketch of the rest of phase 1 that is still to be scoped.
-Steps A to D of the order of work are built; E is not.
+Steps A to E of the order of work are built.
 
 ## Agreed (2026-11-15)
 
@@ -496,8 +496,15 @@ the database, hashed.
   cross-check, the job queue and the worker.
 - **D** (built): `serve`: tokens, the manifest endpoints, the digest
   lookup, the worker running beside them.
-- **E**: wp-scanner's side: `--fetch` against the service. In that
-  repository.
+- **E** (built, in wp-scanner's repository): `--fetch --service URL`
+  asks the service for the manifests its cache lacks, in bundles of
+  250, through curl with the token on curl's standard input. It
+  depends on the model crate for the key and the bundle. Tried on
+  2026-11-17 against a service on the test database: a 6.4.6 install
+  with Akismet, Yoast SEO and the three bundled themes was all
+  pending on the first run, and on the second, twenty polls of the
+  queue later, verified in full, the themes too, with two planted
+  files reported.
 
 ## Sources
 
@@ -612,5 +619,5 @@ replaces the unverified notes in `ideas.md`.
   kept.
 - How Joomla archive paths map to install paths (see "Sources");
   after phase 1.
-- The bundle answer is built (see "API"), but wp-scanner is its
-  first reader: step E may still change it.
+- The bundle answer is as wp-scanner reads it since step E. It asks
+  for format 1 and keeps neither the revision nor the verdict.
