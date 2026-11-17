@@ -11,7 +11,7 @@ store:
 # fetching from the upstreams; every key is optional, these are the defaults
 fetch:
   # what the fetcher calls itself in its requests
-  user_agent: knownfiles/0.1.3
+  user_agent: knownfiles/0.1.4
   # seconds between two requests to an upstream
   delay_seconds: 2
   wordpress_downloads: https://downloads.wordpress.org

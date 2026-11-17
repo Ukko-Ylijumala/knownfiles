@@ -4,7 +4,7 @@ resolver = "3"
 
 # What the workspace's crates share; one version for all of them, so one tag is one release
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 authors = ["Mikko Tanner <mikko.tanner@gmail.com>"]
 repository = "https://github.com/Ukko-Ylijumala/knownfiles"
 license = "MIT OR Apache-2.0"
