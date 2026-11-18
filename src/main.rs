@@ -24,7 +24,7 @@ mod upstream;
 
 use std::io::{self, BufWriter};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,19 +91,19 @@ fn show(key: &ReleaseKey, outcome: Outcome) {
     }
 }
 
-/// The commands that work on the database.
-async fn run(cli: Cli) -> Result<ExitCode> {
-    match cli.cmd {
+/// The commands that work on the database, with the configuration at `config`.
+async fn run(cmd: Cmd, config: &Path) -> Result<ExitCode> {
+    match cmd {
         Cmd::Migrate => {
-            let config = Config::load(&cli.config)?;
-            let pool: PgPool = db::connect(&config.database.url).await?;
+            let loaded = Config::load(config)?;
+            let pool: PgPool = db::connect(&loaded.database.url).await?;
             let count: usize = db::migrate(&pool).await?;
             eprintln!("the schema is up to date ({count} migrations)");
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Ingest { release, file } => {
             let key: ReleaseKey = release.key()?;
-            let Opened { pool, store, upstream, limits, .. } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, limits, .. } = open(config).await?;
             let (outcome, skipped) = match file {
                 Some(file) => {
                     let (outcome, contents) =
@@ -127,7 +127,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Import { dir } => {
-            let Opened { pool, store, limits, .. } = open(&cli.config).await?;
+            let Opened { pool, store, limits, .. } = open(config).await?;
             let totals = import::run(&pool, store, limits, &dir).await?;
             let import::Totals { ingested, kept, failed } = totals;
             eprintln!("{ingested} ingested, {kept} kept, {failed} failed");
@@ -135,7 +135,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Queue { cmd: QueueCmd::Add { release } } => {
             let key: ReleaseKey = release.key()?;
-            let Opened { pool, upstream, .. } = open(&cli.config).await?;
+            let Opened { pool, upstream, .. } = open(config).await?;
             if upstream.archive_url(&key).is_none() {
                 bail!("no upstream is known for {key}");
             }
@@ -143,7 +143,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Queue { cmd: QueueCmd::List } => {
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             for job in queue::list(&pool).await? {
                 let error: String = job.last_error.map(|e| format!(": {e}")).unwrap_or_default();
                 println!("{}: {}, {} attempts{error}", job.key, job.state, job.attempts);
@@ -154,7 +154,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Queue { cmd: QueueCmd::Run } => {
-            let Opened { pool, store, upstream, limits, pause, .. } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, limits, pause, .. } = open(config).await?;
             let fetch::Totals { done, unpublished, failed } =
                 fetch::work(&pool, store, &upstream, limits, pause).await?;
             eprintln!("{done} fetched, {unpublished} not published, {failed} failed");
@@ -162,7 +162,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Queue { cmd: QueueCmd::Retry { release: Some(release), .. } } => {
             let key: ReleaseKey = release.key()?;
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             if !queue::retry(&pool, &key).await? {
                 bail!("{key}: has no job that was given up on or found not published");
             }
@@ -173,12 +173,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             if !failed {
                 bail!("queue retry: name a release, or say --failed for every job that was given up on");
             }
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             eprintln!("{} jobs are due again", queue::retry_failed(&pool).await?);
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Check { again } => {
-            let Opened { pool, upstream, pause, .. } = open(&cli.config).await?;
+            let Opened { pool, upstream, pause, .. } = open(config).await?;
             let check::Totals { matched, subset, differed, unpublished, failed } =
                 check::run(&pool, &upstream, pause, again).await?;
             eprintln!(
@@ -188,7 +188,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(exit_of(failed))
         }
         Cmd::Digests { out, ecosystem, kind, with_differed } => {
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             let selection = Selection { ecosystems: ecosystem, kinds: kind, differed: with_differed };
             let Exported { digests, releases, left_out } = match &out {
                 Some(path) => export::digests_to(&pool, &selection, path).await?,
@@ -202,19 +202,19 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Serve => {
-            let Opened { pool, store, upstream, limits, pause, listen } = open(&cli.config).await?;
+            let Opened { pool, store, upstream, limits, pause, listen } = open(config).await?;
             serve::run(listen, pool, store, upstream, limits, pause).await?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Token { cmd: TokenCmd::Add { label } } => {
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             let token: String = token::add(&pool, &label).await?;
             eprintln!("the token of {label}, shown this once:");
             println!("{token}");
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Token { cmd: TokenCmd::List } => {
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             let listed: Vec<token::Listed> = token::list(&pool).await?;
             for token::Listed { label, created, last_used, revoked } in &listed {
                 let used: String = match last_used {
@@ -230,7 +230,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Token { cmd: TokenCmd::Revoke { label } } => {
-            let Opened { pool, .. } = open(&cli.config).await?;
+            let Opened { pool, .. } = open(config).await?;
             if !token::revoke(&pool, &label).await? {
                 bail!("{label}: has no token in use");
             }
@@ -251,6 +251,9 @@ fn main() -> Result<ExitCode> {
             eprintln!("{written} written, {kept} kept, {failed} failed");
             Ok(exit_of(failed))
         }
-        _ => Runtime::new()?.block_on(run(cli)),
+        cmd => {
+            let config: PathBuf = Config::locate(cli.config.as_deref())?;
+            Runtime::new()?.block_on(run(cmd, &config))
+        }
     }
 }

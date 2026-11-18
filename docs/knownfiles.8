@@ -1,0 +1,412 @@
+.\" Copyright (c) 2026 Mikko Tanner. All rights reserved.
+.\"
+.\" The manual page of knownfiles. cli.rs's tests check that every command and every
+.\" option the command line has is the tag of an entry here.
+.TH KNOWNFILES 8 2026-11-18 knownfiles "System Administration"
+.nh
+.SH NAME
+knownfiles \- vendor release data: the database, its API and the fetch worker
+.SH SYNOPSIS
+.SY knownfiles
+.RB [ \-c
+.IR FILE ]
+.I command
+.RI [ argument ...]
+.YS
+.SH DESCRIPTION
+.B knownfiles
+keeps a database of what vendors ship: every release of a CMS core,
+plugin, theme or package, with every file it holds, that file's size
+and its BLAKE3, SHA\-256 and MD5, and the contents themselves.
+Scanners on other hosts ask it over an HTTP API instead of keeping
+caches of their own.
+A release the service has not read yet is fetched from its upstream
+when a client first asks for it, and held against the checksums the
+upstream publishes.
+.PP
+PostgreSQL holds the releases, their files and the fetch queue; the
+contents and the archives as fetched are files under the store's root,
+named by their BLAKE3, the contents zstd\-compressed.
+The two belong together, and are backed up and moved as a pair.
+.PP
+.B serve
+runs the API and the fetch worker; the other commands feed and tend
+the database, and are run beside it as the same account.
+Everything but
+.B sidecar
+reads the configuration and connects to the database it names.
+.SS Release keys
+A release is named by its key:
+.I ECOSYSTEM KIND SLUG VERSION
+and, for a localized build (a WordPress core's locale), a variant.
+.TP
+.I ECOSYSTEM
+.BR wordpress ,
+.BR joomla ,
+.BR drupal ,
+.B composer
+or
+.BR app .
+.TP
+.I KIND
+.BR core ,
+.BR plugin ,
+.BR theme ,
+.BR component ,
+.BR module ,
+.BR template ,
+.BR library ,
+.BR language ,
+.B package
+or
+.BR file .
+.PP
+wordpress.org is the only upstream so far: its cores, plugins and
+themes can be fetched; the releases of other ecosystems go in from
+local archives
+.RB ( "ingest \-\-file" ,
+.BR import ).
+.SH OPTIONS
+.TP
+.BR \-c ", " \-\-config " \fIFILE\fR"
+The configuration file.
+Unless given,
+.B config.yaml
+in the current directory if there is one (a checkout's), else
+.BR /etc/knownfiles/config.yaml ,
+where the Debian package installs it.
+Accepted before or after the command.
+.TP
+.BR \-h ", " \-\-help
+What the command line takes, for
+.B knownfiles
+or the command it follows.
+.TP
+.BR \-V ", " \-\-version
+The version.
+.SH COMMANDS
+.SS The service
+.TP
+.B serve
+The API, on the address and port
+.B serve.listen
+names (127.0.0.1:8437 unless configured), and the fetch worker beside
+it.
+Plain HTTP, for a reverse proxy in front of it that carries the TLS.
+Every request but the health check carries a client's token as a
+bearer.
+A
+.B SIGTERM
+or
+.B SIGINT
+stops it: the API finishes the requests it has, the worker the
+release it is fetching.
+What it says goes to standard error: a line per request (the client's
+label, the request, the status, the milliseconds) and a line per
+release fetched or failed.
+.TP
+.B migrate
+Brings the database's schema up to date, and says how many migrations
+it has.
+.B serve
+never changes the schema; the Debian package runs this on every
+install and upgrade.
+.SS Tokens
+A token per client host, so that one can be revoked alone.
+.TP
+.BI "token add " LABEL
+Makes a token for the client
+.I LABEL
+and prints it on standard output, this once: only its SHA\-256 is
+kept.
+.TP
+.B "token list"
+Every token's label, when it was made, when it was last used, and
+when it was revoked.
+.TP
+.BI "token revoke " LABEL
+Stops accepting the token of
+.IR LABEL .
+.SS Releases
+.TP
+.BI "ingest " "ECOSYSTEM KIND SLUG VERSION"
+Reads one release into the database and the store: fetched from its
+upstream, and held against the checksums it publishes, or from a local
+archive.
+An archive already recorded for the release is kept, not read again.
+.TP
+.BI \-\-file " FILE"
+The archive at
+.I FILE
+instead of the upstream's (zip or gzipped tar); its source is recorded
+as an import.
+.TP
+.BI \-\-variant " LOCALE"
+The locale of a localized build; with
+.BR ingest ,
+.B "queue add"
+and
+.BR "queue retry" .
+.TP
+.BI "import " DIR
+Reads a directory of release archives in one run: the archives in
+.IR DIR 's
+subdirectories
+.BR wp\-core ,
+.BR wp\-plugins ,
+.BR wp\-themes ,
+.BR composer ,
+.B drupal
+and
+.BR apps .
+Each archive's key is read from the archive itself (version.php,
+plugin and theme headers, composer.json), with its name as a
+cross\-check.
+.TP
+.B check
+Holds every release that was never checked against the checksums its
+upstream publishes, and records its verdict:
+.B matched
+(every file as listed),
+.B subset
+(every file as listed, but the list names files the archive does not
+have),
+.BR differed ,
+or
+.B unpublished
+where the upstream lists none for it.
+A release no upstream publishes checksums for stays
+.BR unchecked .
+.TP
+.B \-\-again
+Also the releases that differed.
+.TP
+.B digests
+Writes the BLAKE3 of every content the releases hold, each once,
+ascending, a digest a line between a header naming the algorithm and
+a closing count: what an allowlist of known files is built from.
+A release that differed from its upstream's checksums is left out;
+one never checked is not, so run
+.B check
+first.
+.TP
+.BR \-o ", " \-\-out " \fIFILE\fR"
+Writes to
+.IR FILE ,
+whole or not at all, instead of standard output.
+.TP
+.BI \-\-ecosystem " ECOSYSTEM"
+Only the releases of
+.IR ECOSYSTEM ;
+repeatable.
+.TP
+.BI \-\-kind " KIND"
+Only the releases of
+.IR KIND ;
+repeatable.
+.TP
+.B \-\-with\-differed
+Also the releases whose files differed from their upstream's
+checksums.
+.TP
+.BI "sidecar " PATH ...
+Writes
+.IB ARCHIVE .manifest.json
+beside each release archive: its files with their sizes and digests,
+readable without opening the archive.
+A
+.I PATH
+is an archive or a directory searched for them
+.RB ( .zip ", " .tar.gz ", " .tgz ).
+Needs neither the configuration nor the database, and holds the
+archives to none of the
+.B ingest
+limits.
+.TP
+.B \-\-force
+Writes again where a manifest is there already.
+.TP
+.B \-\-compact
+The JSON on one line instead of indented.
+.SS The fetch queue
+A release a client asks for and the database lacks is queued, and the
+worker of
+.B serve
+fetches the queue one release at a time, with a pause between two
+requests to an upstream.
+A failure is tried again after a growing wait; after five attempts,
+over about an hour and a half, the job is given up on, and stays so.
+.TP
+.BI "queue add " "ECOSYSTEM KIND SLUG VERSION"
+Asks for a release, as a client's request would; refused for a key
+no upstream is known for.
+.TP
+.B "queue list"
+The jobs that are not done (pending, being fetched, not published,
+given up on), each with its attempts and its last error, and how many
+there are of each state.
+.TP
+.B "queue run"
+Fetches what is due, one release after another, and stops when
+nothing is: the worker of
+.B serve
+without the API.
+.TP
+.BI "queue retry " "ECOSYSTEM KIND SLUG VERSION"
+Makes one release's job due again, if it was given up on or found not
+published.
+.TP
+.B \-\-failed
+.B "queue retry \-\-failed"
+makes every job that was given up on due again: after an upstream's
+outage, say.
+.SH CONFIGURATION
+YAML.
+Every key but the first two is optional, and the file as installed
+names each with its default.
+.TP
+.B database.url
+A PostgreSQL URL.
+.B postgres:///knownfiles?host=/var/run/postgresql
+is the local server over its socket, as the account running the
+command (peer authentication).
+.TP
+.B store.root
+The directory contents and archives are kept under; made if missing.
+.TP
+.B fetch
+.B user_agent
+(knownfiles/ and the version),
+.B delay_seconds
+between two requests to an upstream (2), and the base URLs
+.B wordpress_downloads
+and
+.BR wordpress_api .
+.TP
+.B ingest
+What an archive may hold and still be read, fetched or local:
+.B max_entries
+(100,000),
+.B max_unpacked_mib
+in all (2048) and
+.B max_entry_mib
+for one file (256), and
+.B max_ratio
+to its own size (100).
+A fetched archive past one is given up on at once, with the limit as
+its error.
+.TP
+.B serve.listen
+The address and port of the API (127.0.0.1:8437).
+.SH THE DEBIAN PACKAGE
+The package makes the system account and group
+.BR knownfiles ,
+with
+.B /var/lib/knownfiles
+as its home, and makes the configuration readable by that group
+alone.
+On its first install it makes the PostgreSQL role and database
+.B knownfiles
+when a local server answers on its socket, and on every install and
+upgrade it runs
+.B migrate
+as the account; a migration that fails leaves the package unconfigured
+and the service stopped.
+The service is installed but not enabled:
+.PP
+.RS
+.EX
+systemctl enable \-\-now knownfiles
+.EE
+.RE
+.PP
+An upgrade stops it before the files are replaced, migrates, and
+starts it again if it is enabled.
+A purge keeps the account, the database and
+.BR /var/lib/knownfiles .
+.PP
+The commands beside the service are run as its account, which the
+database knows by peer authentication, and read the package's
+configuration unless the current directory has one of its own:
+.PP
+.RS
+.EX
+sudo \-u knownfiles knownfiles \fIcommand\fR
+.EE
+.RE
+.SH FILES
+.TP
+.B /etc/knownfiles/config.yaml
+The configuration, as the package installs it; read when
+.B \-c
+names none and the current directory has no
+.BR config.yaml .
+The unit names it.
+.TP
+.B /var/lib/knownfiles/store
+The store's root as the package configures it: the contents under
+.BR blobs/ ,
+the archives under
+.BR archives/ .
+A root elsewhere needs a
+.B ReadWritePaths=
+for it in a drop\-in of the unit.
+.TP
+.B /usr/lib/systemd/system/knownfiles.service
+The unit.
+.SH EXIT STATUS
+.TP
+.B 0
+The command did what it was asked.
+.TP
+.B 1
+An error, or a run in which a release or an archive failed
+.RB ( import ,
+.BR "queue run" ,
+.BR check ,
+.BR sidecar );
+the failures are named on standard error.
+.TP
+.B 2
+The command line was not understood.
+.SH EXAMPLES
+Make a token for a client host, and see what the queue holds:
+.PP
+.RS
+.EX
+sudo \-u knownfiles knownfiles token add web01
+sudo \-u knownfiles knownfiles queue list
+.EE
+.RE
+.PP
+Ask for a release over the API:
+.PP
+.RS
+.EX
+curl \-H "Authorization: Bearer kf_..." \e
+    \(aqhttp://127.0.0.1:8437/v1/manifest?ecosystem=wordpress&kind=plugin&slug=akismet&version=5.3\(aq
+.EE
+.RE
+.PP
+Read a release from a local archive, and the allowlist's input from
+everything held:
+.PP
+.RS
+.EX
+knownfiles ingest wordpress plugin akismet 5.3 \-\-file akismet.5.3.zip
+knownfiles check
+knownfiles digests \-\-out known.blake3
+.EE
+.RE
+.SH SEE ALSO
+.BR wp\-scanner (1),
+.BR systemctl (1),
+.BR psql (1)
+.PP
+.B /usr/share/doc/knownfiles/deploy.md
+has what runs around the service (the TLS proxy in front, the clients,
+seeding the database from another host),
+.B README.md
+the API's requests and answers.
+.SH AUTHOR
+Mikko Tanner <mikko.tanner@gmail.com>

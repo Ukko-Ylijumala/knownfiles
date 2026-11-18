@@ -113,3 +113,39 @@ lto = true
 [[bin]]
 name = "knownfiles"
 path = "src/main.rs"
+
+# `cargo deb` builds the Debian package into target/debian/; docs/deploy.md has what it does
+# on a host. The binary links the system's libc, so $auto names it.
+[package.metadata.deb]
+maintainer = "Mikko Tanner <mikko.tanner@gmail.com>"
+copyright = "2026 Mikko Tanner <mikko.tanner@gmail.com>"
+section = "admin"
+priority = "optional"
+# a native package: the version is the crate's, with no Debian revision after it
+revision = ""
+depends = "$auto, adduser, postgresql (>= 16)"
+extended-description = """\
+A central database of what vendors ship: every release of a CMS core, plugin, theme or \
+package, with every file it holds, that file's size and digests, and the contents \
+themselves, served over an HTTP API to the scanners on other hosts. A release not yet read \
+is fetched from its upstream when first asked for. The package makes the knownfiles account, \
+and on its first install the PostgreSQL role and database when a local server answers; every \
+upgrade migrates the database. The service is installed but not enabled."""
+# The changelog as an asset, not `changelog =`: cargo-deb would name it changelog.Debian.gz,
+# which lintian rejects for a native (revision-less) version.
+assets = [
+    ["target/release/knownfiles", "usr/bin/", "755"],
+    # cli.rs's tests check the page names every command and option
+    ["docs/knownfiles.8", "usr/share/man/man8/knownfiles.8", "644"],
+    # its defaults are the packaged layout: the local server's socket and /var/lib/knownfiles
+    ["config.example.yaml", "etc/knownfiles/config.yaml", "640"],
+    ["debian/changelog", "usr/share/doc/knownfiles/changelog", "644"],
+    ["README.md", "usr/share/doc/knownfiles/README.md", "644"],
+    ["docs/deploy.md", "usr/share/doc/knownfiles/deploy.md", "644"],
+    ["debian/lintian-overrides", "usr/share/lintian/overrides/knownfiles", "644"],
+]
+conf-files = ["/etc/knownfiles/config.yaml"]
+maintainer-scripts = "debian/"
+# Not enabled on install. Stopped by prerm across an upgrade so that postinst migrates with
+# nothing running, then started again by postinst if it is enabled.
+systemd-units = { unit-name = "knownfiles", enable = false, start = true, stop-on-upgrade = true, restart-after-upgrade = false }

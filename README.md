@@ -77,8 +77,9 @@ separated.
 knownfiles [-c FILE] <command>
 ```
 
-The configuration is `config.yaml` in the current directory unless
-`-c` names another; [`config.example.yaml`](config.example.yaml) has
+The configuration is the file `-c` names, else `config.yaml` in the
+current directory if there is one, else `/etc/knownfiles/config.yaml`
+(where the package installs it); [`config.example.yaml`](config.example.yaml) has
 every key with its default.
 
 | Command | What it does |
@@ -120,8 +121,10 @@ curl -H "Authorization: Bearer kf_…" \
 ```
 
 A host serving other hosts needs an account of its own, a systemd unit
-and a TLS proxy in front: [`docs/deploy.md`](docs/deploy.md) has all
-three, and what tending the queue looks like.
+and a TLS proxy in front. The Debian package makes the first two, the
+PostgreSQL role and database, and migrates it on every upgrade:
+[`docs/deploy.md`](docs/deploy.md) has what it does, the same by hand,
+the proxy, and what tending the queue looks like.
 
 ## The model crate
 
@@ -143,7 +146,12 @@ release of each.
 
 ## Building and testing
 
-`cargo build --release`. The queries are plain SQL (under [`sql/`](sql)
+`cargo build --release`, or `cargo deb` (with
+[cargo-deb](https://github.com/kornelski/cargo-deb)) for the Debian
+package in `target/debian/`: the binary, the unit, the configuration
+under `/etc/knownfiles` and the manual page
+[`docs/knownfiles.8`](docs/knownfiles.8); its maintainer scripts and
+changelog are under [`debian/`](debian). The queries are plain SQL (under [`sql/`](sql)
 and in the code), checked when they run, so the build needs no
 database; the migrations are under [`migrations/`](migrations).
 

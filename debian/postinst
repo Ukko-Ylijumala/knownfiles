@@ -1,0 +1,88 @@
+#!/bin/sh
+# Copyright (c) 2026 Mikko Tanner. All rights reserved.
+#
+# The knownfiles account and its directory, who may read the configuration, and the
+# database: its role and database made on the first install when a local PostgreSQL
+# answers, its schema brought up to date on every configure. prerm has stopped the
+# service across an upgrade, so a migration never runs under it; cargo-deb's part at the
+# end starts it again afterwards if it is enabled.
+set -e
+
+NAME=knownfiles
+CONFIG=/etc/knownfiles/config.yaml
+STATE=/var/lib/knownfiles
+
+# A command as the cluster's superuser, over the socket and port the packaged
+# configuration's URL names: on a host with several clusters, the default one may be another.
+as_postgres() {
+    runuser -u postgres -- env PGHOST=/var/run/postgresql PGPORT=5432 "$@"
+}
+
+# One value from the local server; empty when it has none or does not answer.
+pg_value() {
+    as_postgres psql -XAtq -c "$1" 2>/dev/null || true
+}
+
+# The system account and its group; the group may be there alone, made by hand.
+make_account() {
+    getent passwd $NAME >/dev/null && return 0
+    if getent group $NAME >/dev/null; then
+        adduser --system --ingroup $NAME --home $STATE --no-create-home --quiet $NAME
+    else
+        adduser --system --group --home $STATE --no-create-home --quiet $NAME
+    fi
+}
+
+# The role and the database, as far as they are missing. False when no local server
+# answers, after saying what to run once one does.
+make_database() {
+    if [ "$(pg_value 'SELECT 1')" != 1 ]; then
+        cat >&2 <<EOF
+knownfiles: no PostgreSQL answers on /var/run/postgresql, port 5432, so the role and
+the database were not made. Once one does:
+    sudo -u postgres createuser $NAME
+    sudo -u postgres createdb --owner $NAME --encoding UTF8 --template template0 $NAME
+    sudo -u $NAME $NAME migrate
+EOF
+        return 1
+    fi
+    if [ "$(pg_value "SELECT 1 FROM pg_roles WHERE rolname = '$NAME'")" != 1 ]; then
+        as_postgres createuser $NAME
+    fi
+    if [ "$(pg_value "SELECT 1 FROM pg_database WHERE datname = '$NAME'")" != 1 ]; then
+        as_postgres createdb --owner $NAME --encoding UTF8 --template template0 $NAME
+    fi
+}
+
+# The schema brought up to date, as the account, against the database the configuration
+# names: the one made above, or another the configuration was pointed at since.
+migrate() {
+    if ! runuser -u $NAME -- $NAME --config $CONFIG migrate; then
+        cat >&2 <<EOF
+knownfiles: the database could not be brought up to date, so the service stays stopped.
+Put right what the error names, then: dpkg --configure $NAME
+EOF
+        exit 1
+    fi
+}
+
+if [ "$1" = configure ]; then
+    # psql as postgres and the binary as knownfiles may be unable to enter the caller's directory
+    cd /
+    make_account
+    [ -d $STATE ] || install -d -o $NAME -g $NAME -m 0750 $STATE
+    # the configuration may hold a database password: root writes it, the account reads it
+    if ! dpkg-statoverride --list $CONFIG >/dev/null; then
+        dpkg-statoverride --update --add root $NAME 0640 $CONFIG
+    fi
+    if [ -z "$2" ]; then
+        # the first install: a database to migrate only if there is one now
+        if make_database; then
+            migrate
+        fi
+    else
+        migrate
+    fi
+fi
+
+#DEBHELPER#

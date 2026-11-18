@@ -1,0 +1,15 @@
+#!/bin/sh
+# Copyright (c) 2026 Mikko Tanner. All rights reserved.
+#
+# A purge forgets the configuration's ownership. The account, the database and
+# /var/lib/knownfiles are kept: the store and the database are the data, and the account
+# owns both.
+set -e
+
+CONFIG=/etc/knownfiles/config.yaml
+
+if [ "$1" = purge ] && dpkg-statoverride --list $CONFIG >/dev/null; then
+    dpkg-statoverride --remove $CONFIG
+fi
+
+#DEBHELPER#

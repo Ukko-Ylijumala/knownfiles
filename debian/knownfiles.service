@@ -1,0 +1,47 @@
+[Unit]
+Description=knownfiles: vendor release data, API and fetch worker
+Documentation=https://github.com/Ukko-Ylijumala/knownfiles
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=knownfiles
+Group=knownfiles
+ExecStart=/usr/bin/knownfiles --config /etc/knownfiles/config.yaml serve
+Restart=on-failure
+RestartSec=5
+# the worker ends the job it holds within twenty seconds of a stop
+TimeoutStopSec=30
+
+# /var/lib/knownfiles, which holds the store unless the configuration puts its root
+# elsewhere; a root elsewhere needs a ReadWritePaths= of its own, in a drop-in
+StateDirectory=knownfiles
+StateDirectoryMode=0750
+UMask=0027
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -11,9 +11,10 @@ use knownfiles_model::{Ecosystem, Kind};
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 pub struct Cli {
-    /// The configuration file
-    #[arg(short, long, value_name = "FILE", default_value = "config.yaml", global = true)]
-    pub config: PathBuf,
+    /// The configuration file [default: config.yaml in the current directory if there is
+    /// one, else /etc/knownfiles/config.yaml]
+    #[arg(short, long, value_name = "FILE", global = true)]
+    pub config: Option<PathBuf>,
 
     #[command(subcommand)]
     pub cmd: Cmd,
@@ -145,4 +146,75 @@ pub enum TokenCmd {
     List,
     /// Stop accepting a client's token
     Revoke { label: String },
+}
+
+/* ===== tests ===== */
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use clap::{Command, CommandFactory};
+
+    use super::*;
+
+    /// The manual page the Debian package installs, written by hand.
+    const MAN_PAGE: &str = include_str!("../docs/knownfiles.8");
+
+    /**
+    The tags of the page's entries (the line after a `.TP`), each as its words without the
+    macro and the quotes and commas around them: `.BI "token add " LABEL` is `token add
+    LABEL`, `.BR \-o ", " \-\-out` is `\-o \-\-out`.
+    */
+    fn man_page_tags() -> Vec<Vec<&'static str>> {
+        let lines: Vec<&str> = MAN_PAGE.lines().collect();
+        lines
+            .windows(2)
+            .filter(|pair| pair[0] == ".TP")
+            .map(|pair| {
+                let words = pair[1].split_whitespace().skip(1);
+                words.map(|word| word.trim_matches(|c| c == '"' || c == ',')).filter(|word| !word.is_empty()).collect()
+            })
+            .collect()
+    }
+
+    /**
+    Every command at an end of the tree as its words (`queue retry`) into `leaves`, and
+    every option of any command as roff writes it (`\-\-with\-differed`, `\-o`) into
+    `options`.
+    */
+    fn walk(command: &Command, path: &[String], leaves: &mut Vec<Vec<String>>, options: &mut HashSet<String>) {
+        for arg in command.get_arguments() {
+            options.extend(arg.get_long().map(|long| format!("\\-\\-{}", long.replace('-', "\\-"))));
+            options.extend(arg.get_short().map(|short| format!("\\-{short}")));
+        }
+        if !command.has_subcommands() {
+            leaves.push(path.to_vec());
+        }
+        for sub in command.get_subcommands() {
+            walk(sub, &[path, &[sub.get_name().to_string()]].concat(), leaves, options);
+        }
+    }
+
+    /// Every command begins the tag of an entry in the manual page, and every option is in one.
+    #[test]
+    fn every_command_and_option_is_in_the_man_page() {
+        let tags: Vec<Vec<&str>> = man_page_tags();
+        let (mut leaves, mut options) = (Vec::new(), HashSet::new());
+        walk(&Cli::command(), &[], &mut leaves, &mut options);
+        let begins = |tag: &[&str], leaf: &[String]| {
+            tag.len() >= leaf.len() && tag.iter().zip(leaf).all(|(word, name)| *word == name.as_str())
+        };
+        let commands: Vec<String> = leaves
+            .iter()
+            .filter(|leaf| !tags.iter().any(|tag| begins(tag, leaf)))
+            .map(|leaf| leaf.join(" "))
+            .collect();
+        let mut options: Vec<String> =
+            options.into_iter().filter(|option| !tags.iter().any(|tag| tag.contains(&option.as_str()))).collect();
+        options.sort();
+        assert!(leaves.len() > 10, "the command tree was not walked: {leaves:?}");
+        assert!(commands.is_empty(), "commands without an entry in docs/knownfiles.8: {commands:?}");
+        assert!(options.is_empty(), "options without an entry in docs/knownfiles.8: {options:?}");
+    }
 }

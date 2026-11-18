@@ -1,4 +1,5 @@
-# knownfiles' configuration. Copy to config.yaml (git-ignored) or name another with --config.
+# knownfiles' configuration. Copy to config.yaml (git-ignored) or name another with --config;
+# the Debian package installs it as /etc/knownfiles/config.yaml.
 
 database:
   # a PostgreSQL URL; this one is a local server over its socket
@@ -10,8 +11,9 @@ store:
 
 # fetching from the upstreams; every key is optional, these are the defaults
 fetch:
-  # what the fetcher calls itself in its requests
-  user_agent: knownfiles/0.1.5
+  # what the fetcher calls itself in its requests: knownfiles/ and this build's version.
+  # Left out here, so the file stays the same from one version to the next
+  #user_agent: knownfiles/x.y.z
   # seconds between two requests to an upstream
   delay_seconds: 2
   wordpress_downloads: https://downloads.wordpress.org

@@ -1,0 +1,4 @@
+# serde_yaml's unsafe-libyaml: libyaml translated to Rust, not a copy of the C library
+knownfiles: embedded-library libyaml [usr/bin/knownfiles]
+# root:knownfiles 0640 by postinst's statoverride: it may hold the database's password
+knownfiles: non-standard-file-perm 0640 != 0644 [etc/knownfiles/config.yaml]

@@ -1,0 +1,82 @@
+knownfiles (0.1.5) unstable; urgency=medium
+
+  * digests: `knownfiles digests [--out FILE]` writes the BLAKE3 of every
+    content the releases hold, each once, ascending, for the tool that
+    builds an allowlist from it; `--ecosystem` and `--kind` narrow the
+    releases
+  * a release whose files differed from the checksums its upstream
+    publishes is left out, `--with-differed` takes those too
+  * model: the digest list's text format: a header naming the algorithm,
+    a digest per line, a closing count
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Tue, 17 Nov 2026 05:52:39 +0200
+
+knownfiles (0.1.4) unstable; urgency=medium
+
+  * queue: `queue retry` makes a release's job due again if it was given
+    up on or found not published, `queue retry --failed` every job that
+    was given up on; nothing comes due again by itself
+  * ingest: an archive is read under limits (its entries, what its files
+    unpack to together and one of them does, how many times its own size
+    it unpacks to), counted on what comes out of it; `ingest --file` and
+    `import` are held to them, `sidecar` to none
+  * fetch: an archive past a limit is given up on at its first attempt,
+    with the limit as the job's error
+  * config: an optional `ingest` section (100,000 entries, 2048 MiB,
+    256 MiB, a ratio of 100)
+  * docs: docs/deploy.md, what a host running `serve` needs around it
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Tue, 17 Nov 2026 05:25:24 +0200
+
+knownfiles (0.1.3) unstable; urgency=medium
+
+  * serve: `knownfiles serve` runs the API on `serve.listen`
+    (127.0.0.1:8437, plain HTTP for a proxy in front) and the fetch
+    worker beside it; SIGTERM or SIGINT stops it after the job in hand
+  * API: /v1/manifest gives one release's manifest in format 1 or 2,
+    /v1/manifests a bundle of many, /v1/digest/{hex} what a digest is
+    known as, /v1/health whether the database answers; a release that
+    is not known is queued by being asked for
+  * token: `token add/list/revoke`; every request but the health check
+    carries a client's token as a bearer
+  * a release with several revisions is served as the one that stands
+    best against its upstream's checksums, and a WordPress release that
+    matched as wordpress.org's
+  * model: the bundle's text format and the digest lookup's JSON
+  * config: an optional `serve` section (the listen address)
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Tue, 17 Nov 2026 03:24:54 +0200
+
+knownfiles (0.1.2) unstable; urgency=medium
+
+  * ingest: a release archive is read into the PostgreSQL database and a
+    content-addressed store (`knownfiles migrate`, `ingest --file`)
+  * import: a directory of archives is read in one run; each archive is
+    identified by its own contents (version.php, plugin and theme
+    headers, composer.json), with the file name as a cross-check
+  * fetch: `ingest` without --file and `queue add/list/run` fetch core,
+    plugins and themes from wordpress.org; a release that is not there
+    is remembered, a failure is retried with a growing wait
+  * check: every fetched release is held against the published
+    checksums (matched, subset, differed, unpublished); `check` does
+    the same for releases already in the database, `--again` for those
+    that did not match
+  * config: an optional `fetch` section (User-Agent, pause, base URLs)
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Tue, 17 Nov 2026 02:56:26 +0200
+
+knownfiles (0.1.1) unstable; urgency=medium
+
+  * The model crate: the release key, the digests and the manifest text
+    format in both versions
+  * `knownfiles sidecar PATH...`: a manifest (<archive>.manifest.json)
+    beside each release archive, its files with their sizes and digests;
+    --force writes again, --compact on one line
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Sun, 15 Nov 2026 13:43:52 +0200
+
+knownfiles (0.1.0) unstable; urgency=medium
+
+  * The workspace: the model crate and the command line's skeleton
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Sun, 15 Nov 2026 03:46:55 +0200
