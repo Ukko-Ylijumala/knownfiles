@@ -1,3 +1,24 @@
+knownfiles (0.2.0) unstable; urgency=medium
+
+  * debian: a Debian package (`cargo deb`): the knownfiles account and
+    /var/lib/knownfiles, /etc/knownfiles/config.yaml as a conffile, the
+    systemd unit (installed, not enabled) and the manual page
+    knownfiles(8); depends on postgresql (>= 16)
+  * the package makes the PostgreSQL role and database on its first
+    install when a local server answers on port 5432, and migrates the
+    database on every install and upgrade; the service is stopped across
+    an upgrade and started again if it is enabled
+  * --config defaults to config.yaml in the current directory if there
+    is one, else /etc/knownfiles/config.yaml
+  * config.example.yaml leaves user_agent out (the default is the
+    binary's own), so the file no longer changes with every version
+  * docs: the README describes what the database holds, the API, the
+    commands and getting started; docs/deploy.md the package, the
+    install by hand and seeding a host from another's dump
+  * tests: the database tests ask for a name ending in _test
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Wed, 18 Nov 2026 13:45:11 +0200
+
 knownfiles (0.1.5) unstable; urgency=medium
 
   * digests: `knownfiles digests [--out FILE]` writes the BLAKE3 of every

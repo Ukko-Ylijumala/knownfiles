@@ -138,7 +138,7 @@ depend on it alone:
 ```toml
 [dependencies.knownfiles-model]
 git = "https://github.com/Ukko-Ylijumala/knownfiles"
-version = "0.1.5"
+version = "0.2.0"
 ```
 
 The workspace has one version for both crates, so one tag is one
