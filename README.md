@@ -151,11 +151,11 @@ database; the migrations are under [`migrations/`](migrations).
 ones. The tests that need PostgreSQL run when
 `KNOWNFILES_TEST_DATABASE_URL` names a database, and are skipped
 otherwise. They empty it and migrate it afresh, so its name must end in
-`-test` or they refuse it:
+`_test` or they refuse it:
 
 ```
-createdb knownfiles-test
-KNOWNFILES_TEST_DATABASE_URL='postgres:///knownfiles-test?host=/var/run/postgresql' cargo test
+createdb knownfiles_test
+KNOWNFILES_TEST_DATABASE_URL='postgres:///knownfiles_test?host=/var/run/postgresql' cargo test
 ```
 
 Fetching is tested against an in-process stub; nothing reaches the

@@ -500,7 +500,7 @@ needs around it.
 - Model crate: plain unit tests.
 - Server: against a local PostgreSQL, two databases. `knownfiles` is
   the development database, filled from real archives; its dump is
-  the seed of the production one. `knownfiles-test` belongs to the
+  the seed of the production one. `knownfiles_test` belongs to the
   tests: they run when `KNOWNFILES_TEST_DATABASE_URL` names it and
   are skipped otherwise, and they may empty it at will. Ingest tests
   read the fixture

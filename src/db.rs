@@ -41,7 +41,7 @@ pub(crate) mod tests {
     /// Names the database the tests may empty; without it they are skipped.
     const TEST_URL_VAR: &str = "KNOWNFILES_TEST_DATABASE_URL";
     /// What that database's name must end in, so a wrong URL costs nothing.
-    const TEST_NAME_SUFFIX: &str = "-test";
+    const TEST_NAME_SUFFIX: &str = "_test";
     static SEL_DATABASE: &str = "SELECT current_database()";
     static SEL_TABLES: &str = "SELECT count(*) FROM information_schema.tables \
         WHERE table_schema = 'public' AND table_name = ANY($1)";
