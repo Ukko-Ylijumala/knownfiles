@@ -1,3 +1,11 @@
+knownfiles (0.2.1) unstable; urgency=medium
+
+  * sidecars and the digest list (--out) are written through the shared
+    miniutils crate: a staging file of its own per write, the directory
+    synced after the rename
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Sun, 29 Nov 2026 23:39:17 +0200
+
 knownfiles (0.2.0) unstable; urgency=medium
 
   * debian: a Debian package (`cargo deb`): the knownfiles account and
