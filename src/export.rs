@@ -13,14 +13,13 @@ published is exactly what nothing vouches for. A content it shares with
 a release that did not differ is on the list through that one.
 */
 
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
-use std::path::{Path, PathBuf};
-use std::process;
+use std::io::Write;
+use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use futures_util::TryStreamExt;
 use knownfiles_model::{Algo, Ecosystem, Kind, list};
+use miniutils::AtomicFile;
 use sqlx::PgPool;
 
 static SEL_DIGESTS: &str = include_str!("../sql/export/digests.sql");
@@ -83,21 +82,13 @@ pub async fn digests(pool: &PgPool, selection: &Selection, out: &mut dyn Write) 
 
 /// As [digests], into the file at `path`: whole or not at all, written beside it and renamed.
 pub async fn digests_to(pool: &PgPool, selection: &Selection, path: &Path) -> Result<Exported> {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        bail!("{}: not a file's name", path.display());
-    };
-    let staged: PathBuf = path.with_file_name(format!(".{name}.{}.tmp", process::id()));
     let written: Result<Exported> = async {
-        let mut out = BufWriter::new(File::create(&staged)?);
+        let mut out = AtomicFile::new(path)?;
         let exported: Exported = digests(pool, selection, &mut out).await?;
-        out.into_inner().map_err(io::IntoInnerError::into_error)?.sync_all()?;
-        fs::rename(&staged, path)?;
+        out.commit()?;
         Ok(exported)
     }
     .await;
-    if written.is_err() {
-        let _ = fs::remove_file(&staged);
-    }
     written.with_context(|| format!("writing {}", path.display()))
 }
 
@@ -105,6 +96,8 @@ pub async fn digests_to(pool: &PgPool, selection: &Selection, path: &Path) -> Re
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use knownfiles_model::{ReleaseKey, Source};

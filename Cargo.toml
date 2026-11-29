@@ -53,6 +53,8 @@ serde_yaml = "0.9"
 futures-util = "0.3"
 # an API token's random bytes
 getrandom = "0.4"
+# AtomicFile: sidecars and exported lists written whole or not at all
+miniutils = { git = "https://github.com/Ukko-Ylijumala/miniutils-rs", version = "0.3.7", default-features = false }
 
 [dependencies.serde]
 workspace = true

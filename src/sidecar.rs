@@ -9,16 +9,16 @@ all, and one that exists is left alone unless forced.
 */
 
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::fs::File;
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process;
 
 use anyhow::{Context, Result, bail};
 use knownfiles_model::sidecar::{
     ArchiveInfo, ArchiveManifest, EntryPath, FileRecord, LinkKind, LinkRecord, OtherRecord,
     SIDECAR_FORMAT, SIDECAR_SUFFIX,
 };
+use miniutils::AtomicFile;
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
@@ -122,24 +122,16 @@ pub fn write_for(
         return Ok(Outcome::Kept);
     }
     let manifest: ArchiveManifest = scan(path, format)?;
-    // beside the target, so the rename stays within one filesystem
-    let mut tmp: OsString = target.as_os_str().to_os_string();
-    tmp.push(format!(".tmp{}", process::id()));
-    let tmp = PathBuf::from(tmp);
     let written = (|| -> Result<()> {
-        let mut out = BufWriter::new(File::create(&tmp)?);
+        let mut out = AtomicFile::new(&target)?;
         match layout {
             Layout::Pretty => serde_json::to_writer_pretty(&mut out, &manifest)?,
             Layout::Compact => serde_json::to_writer(&mut out, &manifest)?,
         }
         out.write_all(b"\n")?;
-        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        fs::rename(&tmp, &target)?;
+        out.commit()?;
         Ok(())
     })();
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
     written.with_context(|| format!("writing {}", target.display()))?;
     Ok(Outcome::Written)
 }
@@ -195,6 +187,8 @@ pub fn run(paths: &[PathBuf], force: bool, layout: Layout) -> Result<Totals> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip};
 
