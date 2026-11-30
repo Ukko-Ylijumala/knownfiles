@@ -189,17 +189,19 @@ pub fn run(paths: &[PathBuf], force: bool, layout: Layout) -> Result<Totals> {
 mod tests {
     use std::fs;
 
+    use miniutils::ScratchDir;
+
     use super::*;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip};
+    use crate::archive::tests::{sample_tar_gz, sample_zip};
 
     /// The MD5 of `<?php // demo\n`, by md5sum.
     const DEMO_MD5: &str = "2351b2f793ab1475f1b12962dc7e0ebc";
 
     #[test]
     fn a_manifest_lists_files_and_links_sorted_and_is_the_same_for_both_formats() {
-        let scratch = Scratch::new("sidecar-scan");
-        let zip: PathBuf = scratch.0.join("demo.1.0.zip");
-        let tar: PathBuf = scratch.0.join("demo-1.0.tar.gz");
+        let scratch = ScratchDir::new("knownfiles-sidecar-scan");
+        let zip: PathBuf = scratch.join("demo.1.0.zip");
+        let tar: PathBuf = scratch.join("demo-1.0.tar.gz");
         fs::write(&zip, sample_zip()).unwrap();
         fs::write(&tar, sample_tar_gz()).unwrap();
 
@@ -230,16 +232,16 @@ mod tests {
 
     #[test]
     fn manifests_are_written_beside_archives_and_kept_unless_forced() {
-        let scratch = Scratch::new("sidecar-run");
-        let sub: PathBuf = scratch.0.join("wp-plugins");
+        let scratch = ScratchDir::new("knownfiles-sidecar-run");
+        let sub: PathBuf = scratch.join("wp-plugins");
         fs::create_dir_all(&sub).unwrap();
         let zip: PathBuf = sub.join("demo.1.0.zip");
         fs::write(&zip, sample_zip()).unwrap();
-        fs::write(scratch.0.join("demo-1.0.tar.gz"), sample_tar_gz()).unwrap();
-        fs::write(scratch.0.join("broken.zip"), b"not a zip").unwrap();
-        fs::write(scratch.0.join("notes.txt"), b"not an archive").unwrap();
+        fs::write(scratch.join("demo-1.0.tar.gz"), sample_tar_gz()).unwrap();
+        fs::write(scratch.join("broken.zip"), b"not a zip").unwrap();
+        fs::write(scratch.join("notes.txt"), b"not an archive").unwrap();
 
-        let roots = [scratch.0.clone()];
+        let roots = [scratch.path().to_path_buf()];
         assert_eq!(run(&roots, false, Layout::Pretty).unwrap(), Totals { written: 2, kept: 0, failed: 1 });
         let side: PathBuf = sidecar_path(&zip);
         assert_eq!(side, sub.join("demo.1.0.zip.manifest.json"));
@@ -248,7 +250,7 @@ mod tests {
         let read: ArchiveManifest = serde_json::from_str(&text).unwrap();
         assert_eq!(read, scan(&zip, ArchiveFormat::Zip).unwrap());
         // nothing but the two manifests was added, and a failure leaves none behind
-        let mut names: Vec<String> = WalkDir::new(&scratch.0)
+        let mut names: Vec<String> = WalkDir::new(scratch.path())
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
@@ -278,6 +280,6 @@ mod tests {
         assert!(compact.len() < text.len());
         assert_eq!(serde_json::from_str::<ArchiveManifest>(&compact).unwrap(), read);
         // a file named outright must be an archive
-        assert!(run(&[scratch.0.join("notes.txt")], false, Layout::Pretty).is_err());
+        assert!(run(&[scratch.join("notes.txt")], false, Layout::Pretty).is_err());
     }
 }

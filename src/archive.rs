@@ -300,30 +300,12 @@ pub(crate) mod tests {
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    use miniutils::ScratchDir;
     use tar::{Builder, Header};
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
     use super::*;
-
-    /// A directory of this test's own under the system's temporary one, removed when dropped.
-    pub(crate) struct Scratch(pub PathBuf);
-
-    impl Scratch {
-        pub(crate) fn new(name: &str) -> Self {
-            let dir: PathBuf =
-                std::env::temp_dir().join(format!("knownfiles-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// A zip of a directory, two files and a symbolic link.
     pub(crate) fn sample_zip() -> Vec<u8> {
@@ -405,9 +387,9 @@ pub(crate) mod tests {
 
     #[test]
     fn both_formats_give_the_same_entries() {
-        let scratch = Scratch::new("archive-walk");
-        let zip: PathBuf = scratch.0.join("demo.1.0.zip");
-        let tar: PathBuf = scratch.0.join("demo-1.0.tar.gz");
+        let scratch = ScratchDir::new("knownfiles-archive-walk");
+        let zip: PathBuf = scratch.join("demo.1.0.zip");
+        let tar: PathBuf = scratch.join("demo-1.0.tar.gz");
         std::fs::write(&zip, sample_zip()).unwrap();
         std::fs::write(&tar, sample_tar_gz()).unwrap();
 
@@ -429,13 +411,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_that_is_not_its_format_is_an_error() {
-        let scratch = Scratch::new("archive-bad");
-        let bad: PathBuf = scratch.0.join("bad.zip");
+        let scratch = ScratchDir::new("knownfiles-archive-bad");
+        let bad: PathBuf = scratch.join("bad.zip");
         std::fs::write(&bad, b"not a zip").unwrap();
         assert!(walk(&bad, ArchiveFormat::Zip, &Limits::NONE, &mut |_, _| Ok(())).is_err());
         assert!(walk(&bad, ArchiveFormat::TarGz, &Limits::NONE, &mut |_, _| Ok(())).is_err());
         // a visitor's error stops the walk and is the walk's
-        let good: PathBuf = scratch.0.join("good.zip");
+        let good: PathBuf = scratch.join("good.zip");
         std::fs::write(&good, sample_zip()).unwrap();
         let stopped = walk(&good, ArchiveFormat::Zip, &Limits::NONE, &mut |_, _| bail!("enough"));
         let stopped: Error = stopped.unwrap_err();
@@ -455,9 +437,9 @@ pub(crate) mod tests {
 
     #[test]
     fn an_archive_past_a_limit_is_given_up_with_the_limit() {
-        let scratch = Scratch::new("archive-limits");
-        let zip: PathBuf = scratch.0.join("demo.1.0.zip");
-        let tar: PathBuf = scratch.0.join("demo-1.0.tar.gz");
+        let scratch = ScratchDir::new("knownfiles-archive-limits");
+        let zip: PathBuf = scratch.join("demo.1.0.zip");
+        let tar: PathBuf = scratch.join("demo-1.0.tar.gz");
         std::fs::write(&zip, sample_zip()).unwrap();
         std::fs::write(&tar, sample_tar_gz()).unwrap();
         // the samples hold four and six entries, and one file of fourteen bytes
@@ -477,14 +459,14 @@ pub(crate) mod tests {
 
     #[test]
     fn an_archive_that_unpacks_to_far_more_than_it_is_is_given_up() {
-        let scratch = Scratch::new("archive-ratio");
+        let scratch = ScratchDir::new("knownfiles-archive-ratio");
         let zeros: Vec<u8> = vec![0; RATIO_FREE as usize + 1024 * 1024];
-        let zip: PathBuf = scratch.0.join("bomb.1.0.zip");
+        let zip: PathBuf = scratch.join("bomb.1.0.zip");
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         writer.start_file("bomb/zeros.bin", SimpleFileOptions::default()).unwrap();
         writer.write_all(&zeros).unwrap();
         std::fs::write(&zip, writer.finish().unwrap().into_inner()).unwrap();
-        let tar: PathBuf = scratch.0.join("bomb-1.0.tar.gz");
+        let tar: PathBuf = scratch.join("bomb-1.0.tar.gz");
         let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
         let mut header = Header::new_gnu();
         header.set_size(zeros.len() as u64);
@@ -501,7 +483,7 @@ pub(crate) mod tests {
         let unread = walk(&tar, ArchiveFormat::TarGz, &limits, &mut |_, _| Ok(()));
         assert_eq!(exceeded(&unread.unwrap_err()), Some(Exceeded::Ratio(100)));
         // a small archive may be as repetitive as it likes
-        let small: PathBuf = scratch.0.join("small.1.0.zip");
+        let small: PathBuf = scratch.join("small.1.0.zip");
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         writer.start_file("small/zeros.bin", SimpleFileOptions::default()).unwrap();
         writer.write_all(&zeros[..1024 * 1024]).unwrap();

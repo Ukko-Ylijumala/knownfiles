@@ -326,8 +326,10 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    use miniutils::ScratchDir;
+
     use super::*;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip};
+    use crate::archive::tests::{sample_tar_gz, sample_zip};
     use crate::db;
     use crate::store::DirStore;
 
@@ -397,10 +399,10 @@ mod tests {
     #[tokio::test]
     async fn a_release_is_recorded_once_and_another_archive_is_its_next_revision() {
         let Some((_turn, pool)) = db::tests::fresh().await else { return };
-        let scratch = Scratch::new("ingest");
-        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.0.join("store")).unwrap());
-        let zip: PathBuf = scratch.0.join("demo.1.0.zip");
-        let tar: PathBuf = scratch.0.join("demo-1.0.tar.gz");
+        let scratch = ScratchDir::new("knownfiles-ingest");
+        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.join("store")).unwrap());
+        let zip: PathBuf = scratch.join("demo.1.0.zip");
+        let tar: PathBuf = scratch.join("demo-1.0.tar.gz");
         fs::write(&zip, sample_zip()).unwrap();
         fs::write(&tar, sample_tar_gz()).unwrap();
         let key = ReleaseKey::new(Ecosystem::Wordpress, Kind::Plugin, "demo", "1.0", "").unwrap();

@@ -139,8 +139,9 @@ impl Store for DirStore {
 
 #[cfg(test)]
 mod tests {
+    use miniutils::ScratchDir;
+
     use super::*;
-    use crate::archive::tests::Scratch;
 
     fn all(mut reader: Box<dyn Read + Send>) -> Vec<u8> {
         let mut content: Vec<u8> = Vec::new();
@@ -150,8 +151,8 @@ mod tests {
 
     #[test]
     fn what_is_put_comes_back_and_lies_where_the_layout_says() {
-        let scratch = Scratch::new("store");
-        let store = DirStore::open(&scratch.0.join("store")).unwrap();
+        let scratch = ScratchDir::new("knownfiles-store");
+        let store = DirStore::open(&scratch.join("store")).unwrap();
         let content: Vec<u8> = b"<?php // demo\n".repeat(1000);
         let digest: String = blake3::hash(&content).to_hex().to_string();
         let zip = Shelf::Archive(ArchiveFormat::Zip);
@@ -167,15 +168,15 @@ mod tests {
         assert_eq!(all(store.get(zip, &digest).unwrap()), content);
 
         let fan: PathBuf = PathBuf::from(&digest[..2]).join(&digest[2..4]);
-        let blob: PathBuf = scratch.0.join("store/blobs").join(&fan).join(format!("{digest}.zst"));
+        let blob: PathBuf = scratch.join("store/blobs").join(&fan).join(format!("{digest}.zst"));
         let archive: PathBuf =
-            scratch.0.join("store/archives").join(&fan).join(format!("{digest}.zip"));
+            scratch.join("store/archives").join(&fan).join(format!("{digest}.zip"));
         assert!(fs::metadata(&blob).unwrap().len() < content.len() as u64 / 10);
         assert_eq!(fs::read(&archive).unwrap(), content);
         // a second put leaves what is there, and nothing is left in tmp
         store.put(Shelf::Blob, &digest, &mut &b"something else"[..]).unwrap();
         assert_eq!(all(store.get(Shelf::Blob, &digest).unwrap()), content);
-        assert_eq!(fs::read_dir(scratch.0.join("store/tmp")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(scratch.join("store/tmp")).unwrap().count(), 0);
         // an empty content is a content
         let empty: String = blake3::hash(b"").to_hex().to_string();
         store.put(Shelf::Blob, &empty, &mut io::empty()).unwrap();
@@ -184,8 +185,8 @@ mod tests {
 
     #[test]
     fn only_a_digest_names_a_file() {
-        let scratch = Scratch::new("store-names");
-        let store = DirStore::open(&scratch.0).unwrap();
+        let scratch = ScratchDir::new("knownfiles-store-names");
+        let store = DirStore::open(scratch.path()).unwrap();
         let upper: String = "AB".repeat(32);
         for bad in ["", "../../etc/passwd", "abcd", upper.as_str()] {
             assert!(store.has(Shelf::Blob, bad).is_err(), "{bad}");

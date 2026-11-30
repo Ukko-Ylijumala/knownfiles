@@ -10,6 +10,7 @@ edition.workspace = true
 
 # No I/O and no async here: the scanners depend on this crate and build for musl without TLS
 [dependencies]
+miniutils = { git = "https://github.com/Ukko-Ylijumala/miniutils-rs", version = "0.3.8", default-features = false }
 serde.workspace = true
 strum.workspace = true
 thiserror = "2"

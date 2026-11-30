@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use blake3::Hasher as Blake3;
 use knownfiles_model::digest::to_hex;
 use md5::Md5;
+use miniutils::try_read_chunks;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
@@ -70,11 +71,11 @@ impl Hashers {
     fn finish(self, size: u64) -> Sums {
         Sums {
             size,
-            md5: to_hex(&self.md5.finalize()),
-            sha256: to_hex(&self.sha256.finalize()),
+            md5: to_hex(self.md5.finalize()),
+            sha256: to_hex(self.sha256.finalize()),
             blake3: self.blake3.finalize().to_hex().to_string(),
-            sha1: self.sha1.map(|h| to_hex(&h.finalize())),
-            sha512: self.sha512.map(|h| to_hex(&h.finalize())),
+            sha1: self.sha1.map(|h| to_hex(h.finalize())),
+            sha512: self.sha512.map(|h| to_hex(h.finalize())),
         }
     }
 }
@@ -88,19 +89,11 @@ pub fn sums(reader: &mut dyn Read, wanted: Wanted) -> io::Result<Sums> {
 pub fn tee(reader: &mut dyn Read, wanted: Wanted, copy: &mut dyn Write) -> io::Result<Sums> {
     let mut hashers = Hashers::new(wanted);
     let mut buf: Vec<u8> = vec![0; BUF_LEN];
-    let mut size: u64 = 0;
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => return Ok(hashers.finish(size)),
-            Ok(n) => {
-                hashers.update(&buf[..n]);
-                copy.write_all(&buf[..n])?;
-                size += n as u64;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
+    let size: u64 = try_read_chunks(reader, &mut buf, |chunk| {
+        hashers.update(chunk);
+        copy.write_all(chunk)
+    })?;
+    Ok(hashers.finish(size))
 }
 
 /* ===== tests ===== */
@@ -130,7 +123,7 @@ mod tests {
         let file: Sums = sums(&mut data.as_slice(), Wanted::File).unwrap();
         assert_eq!(file.size, 3 * BUF_LEN as u64);
         assert_eq!(file.blake3, blake3::hash(&data).to_hex().to_string());
-        assert_eq!(file.sha256, to_hex(&Sha256::digest(&data)));
+        assert_eq!(file.sha256, to_hex(Sha256::digest(&data)));
         // a tee gives the same digests, and the content
         let mut copy: Vec<u8> = Vec::new();
         assert_eq!(tee(&mut data.as_slice(), Wanted::File, &mut copy).unwrap(), file);

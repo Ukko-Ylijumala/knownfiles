@@ -61,7 +61,7 @@ pub async fn add(pool: &PgPool, label: &str) -> Result<String> {
     }
     let mut secret = [0u8; SECRET_BYTES];
     getrandom::fill(&mut secret).map_err(|e| anyhow!("no random bytes for a token: {e}"))?;
-    let token: String = format!("{PREFIX}{}", to_hex(&secret));
+    let token: String = format!("{PREFIX}{}", to_hex(secret));
     match sqlx::query(INS_TOKEN).bind(label).bind(hash(&token)).execute(pool).await {
         Ok(_) => Ok(token),
         Err(SqlError::Database(e)) if e.is_unique_violation() => {

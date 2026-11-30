@@ -172,8 +172,10 @@ pub async fn run(pool: &PgPool, store: Arc<dyn Store>, limits: Limits, dir: &Pat
 mod tests {
     use std::fs;
 
+    use miniutils::ScratchDir;
+
     use super::*;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip, tar_gz};
+    use crate::archive::tests::{sample_tar_gz, sample_zip, tar_gz};
     use crate::db;
     use crate::store::DirStore;
 
@@ -191,9 +193,9 @@ mod tests {
     #[tokio::test]
     async fn a_collection_is_read_once_and_what_cannot_be_identified_fails() {
         let Some((_turn, pool)) = db::tests::fresh().await else { return };
-        let scratch = Scratch::new("import");
-        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.0.join("store")).unwrap());
-        let dir: PathBuf = scratch.0.join("vendor-arch");
+        let scratch = ScratchDir::new("knownfiles-import");
+        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.join("store")).unwrap());
+        let dir: PathBuf = scratch.join("vendor-arch");
         let put = |path: &str, data: Vec<u8>| {
             let path: PathBuf = dir.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();

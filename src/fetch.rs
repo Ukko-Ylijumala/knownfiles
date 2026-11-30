@@ -159,9 +159,10 @@ pub(crate) mod tests {
     use std::io::Cursor;
 
     use knownfiles_model::{Checked, Kind};
+    use miniutils::ScratchDir;
 
     use super::*;
-    use crate::archive::tests::{Scratch, sample_zip};
+    use crate::archive::tests::sample_zip;
     use crate::db;
     use crate::hash::{self, Sums, Wanted};
     use crate::store::DirStore;
@@ -185,8 +186,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_worker_fetches_checks_and_remembers_what_is_not_there() {
         let Some((_turn, pool)) = db::tests::fresh().await else { return };
-        let scratch = Scratch::new("fetch");
-        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.0.join("store")).unwrap());
+        let scratch = ScratchDir::new("knownfiles-fetch");
+        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.join("store")).unwrap());
         let php: &[u8] = b"<?php // demo\n";
         let stub = Stub::serve(vec![
             ("/plugin/demo.1.0.zip", Some(sample_zip())),

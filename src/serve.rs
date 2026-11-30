@@ -360,10 +360,11 @@ mod tests {
     use std::path::PathBuf;
 
     use knownfiles_model::{BundleError, Checked, Manifest, Source};
+    use miniutils::ScratchDir;
     use reqwest::{Client, Response as Answered};
 
     use super::*;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip};
+    use crate::archive::tests::{sample_tar_gz, sample_zip};
     use crate::fetch::tests::checksums;
     use crate::hash::{self, Sums, Wanted};
     use crate::ingest::{self, Outcome};
@@ -417,8 +418,8 @@ mod tests {
     #[tokio::test]
     async fn the_api_answers_from_the_database_and_the_worker_fetches_what_is_asked() {
         let Some((_turn, pool)) = db::tests::fresh().await else { return };
-        let scratch = Scratch::new("serve");
-        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.0.join("store")).unwrap());
+        let scratch = ScratchDir::new("knownfiles-serve");
+        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.join("store")).unwrap());
         let listed: Vec<u8> = checksums(&[("demo.php", PHP), ("empty.txt", b"")]);
         let stub = Stub::serve(vec![
             ("/plugin/demo.1.0.zip", Some(sample_zip())),
@@ -494,7 +495,7 @@ mod tests {
         let key = |version: &str| {
             ReleaseKey::new(Ecosystem::Wordpress, Kind::Plugin, "demo", version, "").unwrap()
         };
-        let tar: PathBuf = scratch.0.join("demo.tar.gz");
+        let tar: PathBuf = scratch.join("demo.tar.gz");
         fs::write(&tar, sample_tar_gz()).unwrap();
         let (outcome, _) =
             ingest::ingest_file(&pool, Arc::clone(&store), &key("1.5"), Source::Import, &tar, Limits::NONE)

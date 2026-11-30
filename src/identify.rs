@@ -342,9 +342,10 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use miniutils::ScratchDir;
+
     use super::*;
     use crate::archive::ArchiveFormat;
-    use crate::archive::tests::Scratch;
     use crate::hash::Sums;
     use crate::store::DirStore;
 
@@ -362,8 +363,8 @@ mod tests {
     const APP: Option<(Ecosystem, Kind)> = Some((Ecosystem::App, Kind::Package));
 
     /// A store with `files` in it, and them as an archive's contents.
-    fn read(scratch: &Scratch, files: &[(&str, &[u8])]) -> (DirStore, Contents) {
-        let store = DirStore::open(&scratch.0.join("store")).unwrap();
+    fn read(scratch: &ScratchDir, files: &[(&str, &[u8])]) -> (DirStore, Contents) {
+        let store = DirStore::open(&scratch.join("store")).unwrap();
         let sums = |data: &[u8]| Sums {
             size: data.len() as u64,
             md5: String::new(),
@@ -391,7 +392,7 @@ mod tests {
     /// The key `files` under the name `stem` and `hint` are identified as, or the refusal.
     fn id(files: &[(&str, &[u8])], stem: &str, hint: Option<(Ecosystem, Kind)>) -> Result<String, String> {
         let seq: usize = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-        let scratch = Scratch::new(&format!("identify-{seq}"));
+        let scratch = ScratchDir::new(&format!("knownfiles-identify-{seq}"));
         let (store, contents) = read(&scratch, files);
         identify(&contents, &store, stem, hint).map(|key| key.to_string()).map_err(|e| format!("{e:#}"))
     }

@@ -101,10 +101,11 @@ mod tests {
     use std::sync::Arc;
 
     use knownfiles_model::{ReleaseKey, Source};
+    use miniutils::ScratchDir;
 
     use super::*;
     use crate::archive::Limits;
-    use crate::archive::tests::{Scratch, sample_tar_gz, sample_zip, tar_gz};
+    use crate::archive::tests::{sample_tar_gz, sample_zip, tar_gz};
     use crate::db;
     use crate::ingest;
     use crate::store::{DirStore, Store};
@@ -114,10 +115,10 @@ mod tests {
     #[tokio::test]
     async fn the_list_is_every_content_once_of_the_releases_chosen() {
         let Some((_turn, pool)) = db::tests::fresh().await else { return };
-        let scratch = Scratch::new("export");
-        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.0.join("store")).unwrap());
+        let scratch = ScratchDir::new("knownfiles-export");
+        let store: Arc<dyn Store> = Arc::new(DirStore::open(&scratch.join("store")).unwrap());
         let put = |name: &str, data: Vec<u8>| {
-            let path: PathBuf = scratch.0.join(name);
+            let path: PathBuf = scratch.join(name);
             fs::write(&path, data).unwrap();
             path
         };
@@ -177,12 +178,12 @@ mod tests {
         assert_eq!((exported, listed.len()), (Exported { digests: 3, releases: 3, left_out: 0 }, 3));
 
         // into a file: whole, under its name, and nothing left beside it
-        let out: PathBuf = scratch.0.join("out/vendor.digests");
+        let out: PathBuf = scratch.join("out/vendor.digests");
         assert!(digests_to(&pool, &all, &out).await.is_err(), "no such directory");
-        fs::create_dir(scratch.0.join("out")).unwrap();
+        fs::create_dir(scratch.join("out")).unwrap();
         fs::write(&out, "an older list\n").unwrap();
         assert_eq!(digests_to(&pool, &all, &out).await.unwrap().digests, 3);
         assert_eq!(list::parse(&fs::read_to_string(&out).unwrap()).unwrap().1, listed);
-        assert_eq!(fs::read_dir(scratch.0.join("out")).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(scratch.join("out")).unwrap().count(), 1);
     }
 }
