@@ -1,3 +1,11 @@
+knownfiles (0.2.2) unstable; urgency=medium
+
+  * hex digests, the chunked read behind hashing and the tests' scratch
+    directories come from the shared miniutils crate; nothing changes
+    in what is read, written or served
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Mon, 30 Nov 2026 04:51:47 +0200
+
 knownfiles (0.2.1) unstable; urgency=medium
 
   * sidecars and the digest list (--out) are written through the shared
