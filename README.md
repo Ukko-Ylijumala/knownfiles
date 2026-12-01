@@ -141,6 +141,12 @@ git = "https://github.com/Ukko-Ylijumala/knownfiles"
 version = "0.2.2"
 ```
 
+With the feature `wporg` it also knows wordpress.org as an upstream,
+short of the request: where a release's archive and its published
+checksums are (`wporg::Urls`), and the checksum JSON read into a
+manifest (`wporg::checksums`). The server and wp-scanner both read it
+through this; it pulls in serde_json.
+
 The workspace has one version for both crates, so one tag is one
 release of each.
 

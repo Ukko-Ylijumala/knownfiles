@@ -8,15 +8,13 @@ have per-file checksums, themes have none. Every request is one of
 these two kinds and names the fetcher in its `User-Agent`.
 */
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use knownfiles_model::{Ecosystem, Kind, ReleaseKey};
+use knownfiles_model::wporg::{Urls, checksums};
+use knownfiles_model::{Manifest, ReleaseKey, Source};
 use reqwest::{Client, Response, StatusCode};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use crate::config::FetchConfig;
 
@@ -27,59 +25,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 const ARCHIVE_MAX: u64 = 1024 * 1024 * 1024;
 /// The largest checksum list read.
 const CHECKSUMS_MAX: usize = 64 * 1024 * 1024;
-/// The locale of a core build that has no variant.
-const WP_DEFAULT_LOCALE: &str = "en_US";
-/// The format wordpress.org's archives come in.
-const WP_ARCHIVE_SUFFIX: &str = ".zip";
-
-/// The checksums an upstream publishes for one release: per path, every digest it lists.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Published {
-    pub files: BTreeMap<String, Listed>,
-}
-
-/// The digests listed for one path, lowercase hex. A tag released twice has several of a kind.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Listed {
-    pub md5: Vec<String>,
-    /// Empty where the upstream publishes MD5 only.
-    pub sha256: Vec<String>,
-}
-
-/// A digest or a list of them, as wordpress.org writes either.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum OneOrMany {
-    One(String),
-    Many(Vec<String>),
-}
-
-/// `plugin-checksums/<slug>/<version>.json`.
-#[derive(Debug, Deserialize)]
-struct PluginChecksums {
-    files: BTreeMap<String, PluginFile>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PluginFile {
-    md5: OneOrMany,
-    #[serde(default)]
-    sha256: Option<OneOrMany>,
-}
-
-/// `core/checksums/1.0/`: a map of path to MD5, or `false` for a version it does not know.
-#[derive(Debug, Deserialize)]
-struct CoreChecksums {
-    checksums: CoreMap,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum CoreMap {
-    Known(BTreeMap<String, String>),
-    /// `false`, as the API writes it.
-    Unknown(IgnoredAny),
-}
 
 /// The upstreams as one client.
 #[derive(Debug, Clone)]
@@ -87,40 +32,6 @@ pub struct Upstream {
     client: Client,
     wordpress_downloads: String,
     wordpress_api: String,
-}
-
-impl OneOrMany {
-    fn lowercase(self) -> Vec<String> {
-        let many: Vec<String> = match self {
-            Self::One(one) => vec![one],
-            Self::Many(many) => many,
-        };
-        many.into_iter().map(|digest| digest.to_ascii_lowercase()).collect()
-    }
-}
-
-impl Published {
-    /// A plugin's checksum list.
-    fn of_plugin(json: &[u8]) -> Result<Self> {
-        let parsed: PluginChecksums = serde_json::from_slice(json)?;
-        let files = parsed.files.into_iter().map(|(path, file)| {
-            let sha256: Vec<String> = file.sha256.map(OneOrMany::lowercase).unwrap_or_default();
-            (path, Listed { md5: file.md5.lowercase(), sha256 })
-        });
-        Ok(Self { files: files.collect() })
-    }
-
-    /// A core's checksum list; [None] if the upstream does not know the version.
-    fn of_core(json: &[u8]) -> Result<Option<Self>> {
-        let parsed: CoreChecksums = serde_json::from_slice(json)?;
-        let CoreMap::Known(map) = parsed.checksums else {
-            return Ok(None);
-        };
-        let files = map
-            .into_iter()
-            .map(|(path, md5)| (path, Listed { md5: vec![md5.to_ascii_lowercase()], sha256: Vec::new() }));
-        Ok(Some(Self { files: files.collect() }))
-    }
 }
 
 impl Upstream {
@@ -131,50 +42,26 @@ impl Upstream {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .context("setting up the HTTP client")?;
-        let base = |url: &str| url.trim_end_matches('/').to_string();
         Ok(Self {
             client,
-            wordpress_downloads: base(&config.wordpress_downloads),
-            wordpress_api: base(&config.wordpress_api),
+            wordpress_downloads: config.wordpress_downloads.clone(),
+            wordpress_api: config.wordpress_api.clone(),
         })
+    }
+
+    /// wordpress.org's URLs, at the configured bases.
+    fn wordpress(&self) -> Urls<'_> {
+        Urls::new(&self.wordpress_downloads, &self.wordpress_api)
     }
 
     /// Where the archive of `key` is; [None] for a release no upstream here has.
     pub fn archive_url(&self, key: &ReleaseKey) -> Option<String> {
-        let (base, slug, version) = (&self.wordpress_downloads, key.slug(), key.version());
-        let url: String = match (key.ecosystem(), key.kind(), key.variant()) {
-            (Ecosystem::Wordpress, Kind::Core, "") => {
-                format!("{base}/release/wordpress-{version}{WP_ARCHIVE_SUFFIX}")
-            }
-            (Ecosystem::Wordpress, Kind::Core, locale) => {
-                format!("{base}/release/{locale}/wordpress-{version}{WP_ARCHIVE_SUFFIX}")
-            }
-            (Ecosystem::Wordpress, Kind::Plugin, "") => {
-                format!("{base}/plugin/{slug}.{version}{WP_ARCHIVE_SUFFIX}")
-            }
-            (Ecosystem::Wordpress, Kind::Theme, "") => {
-                format!("{base}/theme/{slug}.{version}{WP_ARCHIVE_SUFFIX}")
-            }
-            _ => return None,
-        };
-        Some(url)
+        self.wordpress().archive(key)
     }
 
     /// Where the checksums published for `key` are; [None] where none are published.
     pub fn checksums_url(&self, key: &ReleaseKey) -> Option<String> {
-        let (slug, version) = (key.slug(), key.version());
-        let url: String = match (key.ecosystem(), key.kind(), key.variant()) {
-            (Ecosystem::Wordpress, Kind::Core, locale) => {
-                let locale: &str = if locale.is_empty() { WP_DEFAULT_LOCALE } else { locale };
-                let base: &str = &self.wordpress_api;
-                format!("{base}/core/checksums/1.0/?version={version}&locale={locale}")
-            }
-            (Ecosystem::Wordpress, Kind::Plugin, "") => {
-                format!("{}/plugin-checksums/{slug}/{version}.json", self.wordpress_downloads)
-            }
-            _ => return None,
-        };
-        Some(url)
+        self.wordpress().checksums(key)
     }
 
     /// The answer to a GET of `url`; [None] for a 404. Any other failure is an error.
@@ -207,8 +94,12 @@ impl Upstream {
         Ok(true)
     }
 
-    /// The checksums published for `key`; [None] if the upstream publishes none for it.
-    pub async fn checksums(&self, key: &ReleaseKey) -> Result<Option<Published>> {
+    /**
+    The checksums published for `key`, as the model crate reads them
+    (only what is a digest is kept); [None] if the upstream publishes
+    none for it.
+    */
+    pub async fn checksums(&self, key: &ReleaseKey) -> Result<Option<Manifest>> {
         let Some(url) = self.checksums_url(key) else {
             return Ok(None);
         };
@@ -222,12 +113,10 @@ impl Upstream {
             }
             json.extend_from_slice(&chunk);
         }
-        let published: Option<Published> = match key.kind() {
-            Kind::Core => Published::of_core(&json),
-            _ => Published::of_plugin(&json).map(Some),
-        }
-        .with_context(|| format!("the checksums at {url}"))?;
-        Ok(published)
+        let published: Manifest =
+            checksums(key.kind(), &json).with_context(|| format!("the checksums at {url}"))?;
+        // a core version the upstream does not know
+        Ok((published.source != Source::Unpublished).then_some(published))
     }
 }
 
@@ -241,6 +130,8 @@ pub(crate) mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::task::JoinHandle;
+
+    use knownfiles_model::{Ecosystem, Kind};
 
     use super::*;
 
@@ -341,34 +232,11 @@ pub(crate) mod tests {
         assert_eq!(urls(&package), (None, None));
     }
 
-    #[test]
-    fn published_checksums_are_read_in_both_shapes() {
-        let plugin = br#"{"plugin": "demo", "version": "1.0", "files": {
-            "demo.php": {"md5": "AA", "sha256": "bb"},
-            "twice.php": {"md5": ["01", "02"], "sha256": ["03", "04"]},
-            "old.php": {"md5": "05"}}}"#;
-        let published = Published::of_plugin(plugin).unwrap();
-        let listed = |md5: &[&str], sha256: &[&str]| Listed {
-            md5: md5.iter().map(|d| d.to_string()).collect(),
-            sha256: sha256.iter().map(|d| d.to_string()).collect(),
-        };
-        assert_eq!(published.files["demo.php"], listed(&["aa"], &["bb"]));
-        assert_eq!(published.files["twice.php"], listed(&["01", "02"], &["03", "04"]));
-        assert_eq!(published.files["old.php"], listed(&["05"], &[]));
-
-        let core = br#"{"checksums": {"index.php": "aa", "wp-admin/about.php": "bb"}}"#;
-        let published = Published::of_core(core).unwrap().unwrap();
-        assert_eq!(published.files.len(), 2);
-        assert_eq!(published.files["wp-admin/about.php"], listed(&["bb"], &[]));
-        assert_eq!(Published::of_core(br#"{"checksums": false}"#).unwrap(), None);
-        assert!(Published::of_core(b"<html>").is_err());
-    }
-
     #[tokio::test]
     async fn an_archive_and_its_checksums_are_fetched_and_a_404_is_no_release() {
         let stub = Stub::serve(vec![
             ("/plugin/demo.1.0.zip", Some(b"zip bytes".to_vec())),
-            ("/plugin-checksums/demo/1.0.json", Some(br#"{"files": {"a": {"md5": "aa"}}}"#.to_vec())),
+            ("/plugin-checksums/demo/1.0.json", Some(br#"{"files": {"a": {"md5": "0123456789abcdef0123456789ABCDEF"}}}"#.to_vec())),
             ("/api/core/checksums/1.0/?version=9.9&locale=en_US", Some(br#"{"checksums": false}"#.to_vec())),
             ("/plugin/broken.1.0.zip", None),
         ])
@@ -378,7 +246,8 @@ pub(crate) mod tests {
         let mut got: Vec<u8> = Vec::new();
         assert!(upstream.archive(&upstream.archive_url(&demo).unwrap(), &mut got).await.unwrap());
         assert_eq!(got, b"zip bytes");
-        assert_eq!(upstream.checksums(&demo).await.unwrap().unwrap().files.len(), 1);
+        let published: Manifest = upstream.checksums(&demo).await.unwrap().unwrap();
+        assert_eq!(published.files["a"].digests.md5, ["0123456789abcdef0123456789abcdef"]);
 
         let ghost = key(Kind::Plugin, "ghost", "1.0", "");
         assert!(!upstream.archive(&upstream.archive_url(&ghost).unwrap(), &mut got).await.unwrap());

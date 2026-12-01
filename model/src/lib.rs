@@ -6,6 +6,8 @@ common, without any I/O: the ecosystems and kinds, the release key and
 its validation, the digests, the manifest's text formats, and what
 the server answers with: the bundle of manifests, the lookup of a
 digest and the list of digests. A scanner depends on this crate alone.
+With the feature `wporg`, also wordpress.org as an upstream, short of
+the request: its URLs and its checksum JSON.
 */
 
 pub mod bundle;
@@ -17,6 +19,8 @@ pub mod list;
 pub mod lookup;
 pub mod manifest;
 pub mod sidecar;
+#[cfg(feature = "wporg")]
+pub mod wporg;
 
 pub use bundle::{Answer, BundleError, Served, Status};
 pub use checked::Checked;

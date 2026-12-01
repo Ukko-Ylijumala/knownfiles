@@ -13,11 +13,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Result;
-use knownfiles_model::{Checked, ReleaseKey};
+use knownfiles_model::{Checked, Digests, Manifest, ReleaseKey};
 use sqlx::PgPool;
 use tokio::time;
 
-use crate::upstream::{Published, Upstream};
+use crate::upstream::Upstream;
 
 /// How many paths of each kind a note names.
 const NOTE_PATHS: usize = 5;
@@ -60,17 +60,21 @@ fn part(what: &str, paths: &[&str]) -> Option<String> {
 Compare a release's files (`ours`: path to MD5 and SHA-256) with what
 is published. It matches only if both have the same paths and every
 content is one of those listed for its path: a file the upstream does
-not list is as much a difference as one whose content is another. A
-release that only lacks listed files is a subset, not a difference.
+not list is as much a difference as one whose content is another, and
+so is one it lists without a digest to hold it against. A release that
+only lacks listed files is a subset, not a difference.
 */
-pub fn compare(ours: &BTreeMap<String, (String, String)>, published: &Published) -> Verdict {
+pub fn compare(ours: &BTreeMap<String, (String, String)>, published: &Manifest) -> Verdict {
     let (mut differ, mut missing): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for (path, listed) in &published.files {
         match ours.get(path) {
             None => missing.push(path),
             Some((md5, sha256)) => {
-                let same: bool = listed.md5.contains(md5)
-                    && (listed.sha256.is_empty() || listed.sha256.contains(sha256));
+                // either kind may be all a list has (core: MD5 alone); what it has must agree
+                let listed: &Digests = &listed.digests;
+                let same: bool = (listed.md5.is_empty() || listed.md5.contains(md5))
+                    && (listed.sha256.is_empty() || listed.sha256.contains(sha256))
+                    && !(listed.md5.is_empty() && listed.sha256.is_empty());
                 if !same {
                     differ.push(path);
                 }
@@ -167,19 +171,21 @@ pub async fn run(pool: &PgPool, upstream: &Upstream, pause: Duration, again: boo
 
 #[cfg(test)]
 mod tests {
+    use knownfiles_model::{Entry, Source};
+
     use super::*;
-    use crate::upstream::Listed;
 
     fn ours(files: &[(&str, &str, &str)]) -> BTreeMap<String, (String, String)> {
         files.iter().map(|(p, md5, sha256)| (p.to_string(), (md5.to_string(), sha256.to_string()))).collect()
     }
 
-    fn published(files: &[(&str, &[&str], &[&str])]) -> Published {
+    fn published(files: &[(&str, &[&str], &[&str])]) -> Manifest {
         let listed = |digests: &[&str]| digests.iter().map(|d| d.to_string()).collect();
-        let files = files
-            .iter()
-            .map(|(path, md5, sha256)| (path.to_string(), Listed { md5: listed(md5), sha256: listed(sha256) }));
-        Published { files: files.collect() }
+        let files = files.iter().map(|(path, md5, sha256)| {
+            let digests = Digests { md5: listed(md5), sha256: listed(sha256), blake3: Vec::new() };
+            (path.to_string(), Entry { size: None, digests })
+        });
+        Manifest { source: Source::WordpressOrg, files: files.collect() }
     }
 
     #[test]
@@ -203,6 +209,11 @@ mod tests {
         let verdict = compare(&release, &more);
         assert_eq!(verdict.checked, Checked::Subset);
         assert_eq!(verdict.note.as_deref(), Some("1 are missing (ci/x.json)"));
+        // SHA-256 alone holds as MD5 alone does; a file listed with no digest holds nothing
+        let sha_only = published(&[("a.php", &[], &["s1"]), ("b/c.php", &["m2"], &[])]);
+        assert_eq!(compare(&release, &sha_only).checked, Checked::Matched);
+        let bare = published(&[("a.php", &[], &[]), ("b/c.php", &["m2"], &[])]);
+        assert_eq!(compare(&release, &bare).note.as_deref(), Some("1 differ (a.php)"));
         // a long list is cut
         let many: Vec<String> = (0..9).map(|n| format!("f{n}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();

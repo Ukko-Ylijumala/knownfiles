@@ -70,6 +70,7 @@ features = ["deflate", "deflate64", "bzip2", "lzma", "zstd"]
 # the keys, digests and manifest format shared with the scanners
 [dependencies.knownfiles-model]
 path = "model"
+features = ["wporg"]
 
 [dependencies.tokio]
 version = "1"
