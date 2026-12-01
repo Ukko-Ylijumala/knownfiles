@@ -1,3 +1,14 @@
+knownfiles (0.2.3) unstable; urgency=medium
+
+  * check: an upstream's checksum list is read more strictly: only
+    what is a digest is held against a file, a file listed with
+    SHA-256 alone no longer fails the whole list, and one listed with
+    no digest at all counts as differing
+  * the model crate reads wordpress.org's checksum lists and builds its
+    URLs (feature wporg), for the server and for wp-scanner
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Wed, 02 Dec 2026 01:10:38 +0200
+
 knownfiles (0.2.2) unstable; urgency=medium
 
   * hex digests, the chunked read behind hashing and the tests' scratch
