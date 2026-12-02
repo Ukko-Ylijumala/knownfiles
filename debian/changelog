@@ -1,3 +1,13 @@
+knownfiles (0.2.4) unstable; urgency=medium
+
+  * identify: a WordPress archive's plugin or theme header and its
+    version.php are read as WordPress reads them (the wp-meta crate,
+    shared with wp-scanner): a header on the line of the opening tag
+    is found, and the first Version line of a file is the one that
+    counts
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Wed, 02 Dec 2026 02:20:15 +0200
+
 knownfiles (0.2.3) unstable; urgency=medium
 
   * check: an upstream's checksum list is read more strictly: only

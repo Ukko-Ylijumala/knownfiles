@@ -138,7 +138,7 @@ depend on it alone:
 ```toml
 [dependencies.knownfiles-model]
 git = "https://github.com/Ukko-Ylijumala/knownfiles"
-version = "0.2.3"
+version = "0.2.4"
 ```
 
 With the feature `wporg` it also knows wordpress.org as an upstream,
