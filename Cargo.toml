@@ -49,7 +49,6 @@ md-5 = "0.11"
 # the blob store: contents compressed, large entries spooled to disk on their way in
 zstd = "0.14"
 tempfile = "3"
-serde_yaml = "0.9"
 futures-util = "0.3"
 # an API token's random bytes
 getrandom = "0.4"
@@ -72,6 +71,12 @@ features = ["deflate", "deflate64", "bzip2", "lzma", "zstd"]
 [dependencies.wp-meta]
 git = "https://github.com/Ukko-Ylijumala/wp-meta-rs"
 version = "0.1.0"
+
+# finding and reading the configuration file, and the signals `serve` stops on
+[dependencies.miniappkit]
+git = "https://github.com/Ukko-Ylijumala/miniappkit-rs"
+version = "0.1.4"
+features = ["config-yaml", "tokio"]
 
 [dependencies.knownfiles-model]
 path = "model"

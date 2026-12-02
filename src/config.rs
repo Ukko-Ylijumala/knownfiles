@@ -3,11 +3,11 @@
 //! The configuration file: where the database is, where the store keeps its files,
 //! how the upstreams are asked, and what an archive may hold.
 
-use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use miniappkit::config::{Format, Yaml, locate};
 use serde::Deserialize;
 
 use crate::archive::Limits;
@@ -141,26 +141,13 @@ impl Default for FetchConfig {
 impl Config {
     /// The configuration file to read: `given`, or else the first of [CONFIG_FILES] there is.
     pub fn locate(given: Option<&Path>) -> Result<PathBuf> {
-        locate_among(given, &CONFIG_FILES)
+        Ok(locate(given, &CONFIG_FILES)?)
     }
 
     /// Read the configuration at `path`.
     pub fn load(path: &Path) -> Result<Self> {
-        let text: String = fs::read_to_string(path)
-            .with_context(|| format!("reading the configuration {}", path.display()))?;
-        serde_yaml::from_str(&text)
-            .with_context(|| format!("the configuration {}", path.display()))
+        Yaml::read(path).context("the configuration")
     }
-}
-
-/// `given`, or else the first of `candidates` that is a file.
-fn locate_among(given: Option<&Path>, candidates: &[&str]) -> Result<PathBuf> {
-    if let Some(given) = given {
-        return Ok(given.to_path_buf());
-    }
-    candidates.iter().map(PathBuf::from).find(|path| path.is_file()).with_context(|| {
-        format!("no configuration: none of {} is there, and --config names none", candidates.join(", "))
-    })
 }
 
 /* ===== tests ===== */
@@ -172,25 +159,9 @@ mod tests {
     /// The example beside the crate must stay a configuration that loads.
     const EXAMPLE: &str = include_str!("../config.example.yaml");
 
-    /// A named file is taken as it is; otherwise the first candidate there is, in order.
-    #[test]
-    fn the_configuration_named_or_the_first_there_is() {
-        let scratch = tempfile::tempdir().unwrap();
-        let (local, system) = (scratch.path().join("config.yaml"), scratch.path().join("etc.yaml"));
-        let candidates = [local.to_str().unwrap(), system.to_str().unwrap()];
-        let named = Path::new("elsewhere.yaml");
-        assert_eq!(locate_among(Some(named), &candidates).unwrap(), named, "named, even if not there");
-        let none: String = locate_among(None, &candidates).unwrap_err().to_string();
-        assert!(none.contains("config.yaml") && none.contains("etc.yaml"), "{none}");
-        fs::write(&system, "").unwrap();
-        assert_eq!(locate_among(None, &candidates).unwrap(), system);
-        fs::write(&local, "").unwrap();
-        assert_eq!(locate_among(None, &candidates).unwrap(), local);
-    }
-
     #[test]
     fn the_example_loads_and_a_stray_key_is_refused() {
-        let config: Config = serde_yaml::from_str(EXAMPLE).unwrap();
+        let config: Config = Yaml::parse(EXAMPLE).unwrap();
         assert!(config.database.url.starts_with("postgres://"));
         assert!(config.store.root.is_absolute());
         // the example spells the defaults out
@@ -200,6 +171,6 @@ mod tests {
         let limits: Limits = config.ingest.limits();
         assert_eq!((limits.entries, limits.unpacked, limits.entry, limits.ratio), (100_000, 1 << 31, 1 << 28, 100));
         let stray: String = format!("{EXAMPLE}\nlisten: 127.0.0.1:1\n");
-        assert!(serde_yaml::from_str::<Config>(&stray).is_err());
+        assert!(Yaml::parse::<Config>(&stray).is_err());
     }
 }

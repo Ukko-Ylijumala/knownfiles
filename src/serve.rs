@@ -32,10 +32,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
 use knownfiles_model::{Algo, Answer, Ecosystem, Format, Kind, Lookup, ReleaseKey, Served, Status, bundle};
+use miniappkit::signals::SignalStream;
 use serde::Deserialize;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time;
@@ -321,8 +321,7 @@ pub async fn run(
     limits: Limits,
     pause: Duration,
 ) -> Result<()> {
-    let mut terminate = signal(SignalKind::terminate()).context("waiting for SIGTERM")?;
-    let mut interrupt = signal(SignalKind::interrupt()).context("waiting for SIGINT")?;
+    let signals = SignalStream::termination().context("waiting for SIGTERM and SIGINT")?;
     let listener = TcpListener::bind(listen).await.with_context(|| format!("listening on {listen}"))?;
     eprintln!("listening on {}", listener.local_addr()?);
 
@@ -333,10 +332,7 @@ pub async fn run(
     let app = App { pool, upstream, wake };
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = interrupt.recv() => {}
-            }
+            signals.first().await;
             eprintln!("stopping");
         })
         .await
