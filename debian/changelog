@@ -1,3 +1,11 @@
+knownfiles (0.2.5) unstable; urgency=medium
+
+  * the configuration file is found and read, and serve's stop signals
+    are waited for, through the miniappkit crate; with no file named
+    and none found the error reads "none was named".
+
+ -- Mikko Tanner <mikko.tanner@gmail.com>  Wed, 02 Dec 2026 12:05:51 +0200
+
 knownfiles (0.2.4) unstable; urgency=medium
 
   * identify: a WordPress archive's plugin or theme header and its
