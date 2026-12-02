@@ -68,6 +68,11 @@ default-features = false
 features = ["deflate", "deflate64", "bzip2", "lzma", "zstd"]
 
 # the keys, digests and manifest format shared with the scanners
+# identify: WordPress's plugin and theme headers and version.php, read as wp-scanner reads them
+[dependencies.wp-meta]
+git = "https://github.com/Ukko-Ylijumala/wp-meta-rs"
+version = "0.1.0"
+
 [dependencies.knownfiles-model]
 path = "model"
 features = ["wporg"]

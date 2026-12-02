@@ -21,6 +21,8 @@ use std::io::Read;
 use anyhow::{Result, bail};
 use knownfiles_model::{Ecosystem, Kind, ReleaseKey};
 use serde::Deserialize;
+use wp_meta::layout::{STYLE_CSS as WP_THEME_CSS, VERSION_PHP as WP_VERSION_PHP};
+use wp_meta::{HEADER_READ_BYTES, PluginHeaders, ThemeHeaders, VersionPhp};
 
 use crate::ingest::Contents;
 use crate::store::{Shelf, Store};
@@ -28,22 +30,11 @@ use crate::store::{Shelf, Store};
 /// The most read of a file that is parsed whole (`composer.json`, `version.php`).
 const TEXT_MAX: u64 = 4 * 1024 * 1024;
 /// How far into a file WordPress itself looks for a plugin's or theme's header.
-const HEADER_MAX: u64 = 8 * 1024;
-/// What may stand before a header's field on its line: comment marks and blanks.
-const HEADER_LEAD: &[char] = &[' ', '\t', '/', '*', '#', '@'];
-/// What a header's value is cleared of at its end.
-const HEADER_TAILS: &[&str] = &["*/", "?>"];
+const HEADER_MAX: u64 = HEADER_READ_BYTES as u64;
 /// What may stand between a name and a version in an archive's file name.
 const NAME_SEPS: &[char] = &['.', '-'];
 
 const WP_CORE_NAME: &str = "wordpress";
-const WP_VERSION_PHP: &str = "wp-includes/version.php";
-const WP_VERSION_VAR: &str = "$wp_version";
-const WP_LOCALE_VAR: &str = "$wp_local_package";
-const WP_PLUGIN_FIELD: &str = "Plugin Name";
-const WP_THEME_FIELD: &str = "Theme Name";
-const WP_VERSION_FIELD: &str = "Version";
-const WP_THEME_CSS: &str = "style.css";
 const PHP_EXTENSION: &str = ".php";
 const DRUPAL_CORE_NAME: &str = "drupal";
 /// Drupal 8 and later, and the line its version is on.
@@ -146,21 +137,6 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// The value of `field` in a WordPress file header: `Version` of ` * Version: 5.3`.
-fn header<'a>(text: &'a str, field: &str) -> Option<&'a str> {
-    text.split(['\n', '\r']).find_map(|line| {
-        let (name, value) = line.trim_start_matches(HEADER_LEAD).split_once(':')?;
-        if !name.eq_ignore_ascii_case(field) {
-            return None;
-        }
-        let mut value: &str = value.trim();
-        for tail in HEADER_TAILS {
-            value = value.strip_suffix(tail).unwrap_or(value).trim_end();
-        }
-        (!value.is_empty()).then_some(value)
-    })
-}
-
 /// The quoted value on the line that begins with `lead`: `6.4.3` of `$wp_version = '6.4.3';`.
 fn assigned<'a>(text: &'a str, lead: &str) -> Option<&'a str> {
     text.lines().find_map(|line| {
@@ -184,9 +160,11 @@ fn wp_core(tree: &Tree, stem: &str) -> Result<Option<Claim>> {
     let Some(text) = tree.text(WP_VERSION_PHP, TEXT_MAX)? else {
         return Ok(None);
     };
+    // as WordPress's own files say it, read as wp-scanner reads an install's
+    let core: VersionPhp = VersionPhp::parse(text.as_bytes());
     let mut claim = Claim::new(Ecosystem::Wordpress, Kind::Core, WP_CORE_NAME)
-        .version(assigned(&text, WP_VERSION_VAR), WP_VERSION_PHP);
-    claim.variant = assigned(&text, WP_LOCALE_VAR).unwrap_or_default().to_string();
+        .version(core.wp_version.as_deref(), WP_VERSION_PHP);
+    claim.variant = core.local_package.unwrap_or_default();
     // a localized build's name ends with its locale, which is not the version's
     let named: Option<&str> = after(stem, WP_CORE_NAME).map(|version| {
         match version.strip_suffix(claim.variant.as_str()).and_then(|v| v.strip_suffix(NAME_SEPS)) {
@@ -238,9 +216,9 @@ fn wp_plugin(tree: &Tree, stem: &str) -> Result<Option<Claim>> {
     let mut found: Vec<(bool, Option<String>)> = Vec::new();
     for name in tree.root_files().filter(|name| name.ends_with(PHP_EXTENSION)) {
         let Some(text) = tree.text(name, HEADER_MAX)? else { continue };
-        if header(&text, WP_PLUGIN_FIELD).is_some() {
+        if let Some(headers) = PluginHeaders::parse(text.as_bytes()) {
             let is_own: bool = own.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(name));
-            found.push((is_own, header(&text, WP_VERSION_FIELD).map(str::to_string)));
+            found.push((is_own, headers.version));
         }
     }
     if found.is_empty() {
@@ -257,10 +235,12 @@ fn wp_theme(tree: &Tree, stem: &str) -> Result<Option<Claim>> {
     let Some(text) = tree.text(WP_THEME_CSS, HEADER_MAX)? else {
         return Ok(None);
     };
-    if header(&text, WP_THEME_FIELD).is_none() {
+    // WordPress lists a `style.css` without a name too; an archive is a theme only by its name
+    let headers: ThemeHeaders = ThemeHeaders::parse(text.as_bytes());
+    if headers.name.is_none() {
         return Ok(None);
     }
-    let versions: Vec<String> = header(&text, WP_VERSION_FIELD).map(str::to_string).into_iter().collect();
+    let versions: Vec<String> = headers.version.into_iter().collect();
     Ok(Some(wp_component(tree, stem, Kind::Theme, versions)))
 }
 
@@ -402,18 +382,10 @@ mod tests {
     }
 
     #[test]
-    fn a_header_and_an_assignment_are_read() {
-        let text = "<?php\r\n/*\r\nPlugin Name: Demo\r\n * Version: 1.2 */\n# Author:  \n";
-        assert_eq!(header(text, "Plugin Name"), Some("Demo"));
-        assert_eq!(header(text, "version"), Some("1.2"));
-        assert_eq!(header(text, "Author"), None);
-        assert_eq!(header(text, "Name"), None);
-        let php = " * @global string $wp_version\n$wp_version = '6.4.3';\n$wp_local_package = \"fi\";\n";
-        assert_eq!(assigned(php, "$wp_version"), Some("6.4.3"));
-        assert_eq!(assigned(php, "$wp_local_package"), Some("fi"));
+    fn an_assignment_and_a_name_are_read() {
         assert_eq!(assigned("define('VERSION', '7.103');", DRUPAL7_DEFINE), Some("7.103"));
         assert_eq!(assigned("  const VERSION = '10.2.3';", DRUPAL_CONST), Some("10.2.3"));
-        assert_eq!(assigned(php, "$wp_db_version"), None);
+        assert_eq!(assigned(" * const VERSION is set below\n", DRUPAL_CONST), None);
         assert_eq!(after("akismet.5.3", "akismet"), Some("5.3"));
         assert_eq!(after("Akismet-5.3", "akismet"), Some("5.3"));
         assert_eq!(after("akismet", "akismet"), None);
